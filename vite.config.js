@@ -1,9 +1,24 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { VitePWA } from 'vite-plugin-pwa'
+
+export const pwaOptions = {
+  registerType: 'autoUpdate',
+  injectRegister: null,
+  manifest: false,
+  workbox: {
+    navigateFallback: '/index.html',
+    globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
+    runtimeCaching: [],
+  },
+  devOptions: {
+    enabled: false,
+  },
+}
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), VitePWA(pwaOptions)],
   test: {
     environment: 'jsdom',
     setupFiles: './src/test/setup.js',

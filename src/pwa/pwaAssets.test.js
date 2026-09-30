@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import viteConfig, { pwaOptions } from '../../vite.config.js';
 
 const productionOrigin = 'https://crm.keotasystem.com/';
 const manifestPath = resolve('public/manifest.webmanifest');
@@ -22,6 +23,43 @@ function readPngSize(path) {
 }
 
 describe('installed CRM web app contract', () => {
+  afterEach(() => {
+    vi.doUnmock('react-dom/client');
+    vi.doUnmock('../App.jsx');
+    vi.doUnmock('./registerServiceWorker.js');
+    vi.resetModules();
+  });
+
+  it('generates a same-origin app shell without caching Firebase APIs', () => {
+    expect(viteConfig.plugins.flat(Infinity).map((plugin) => plugin?.name)).toContain('vite-plugin-pwa');
+    expect(pwaOptions).toMatchObject({
+      registerType: 'autoUpdate',
+      workbox: {
+        navigateFallback: '/index.html',
+        globPatterns: expect.arrayContaining([
+          '**/*.{js,css,html,ico,png,svg,webmanifest}',
+        ]),
+        runtimeCaching: [],
+      },
+    });
+  });
+
+  it('registers the offline app shell exactly once during startup', async () => {
+    const render = vi.fn();
+    const registerOfflineAppShell = vi.fn();
+
+    vi.doMock('react-dom/client', () => ({
+      createRoot: () => ({ render }),
+    }));
+    vi.doMock('../App.jsx', () => ({ default: () => null }));
+    vi.doMock('./registerServiceWorker.js', () => ({ registerOfflineAppShell }));
+
+    await import('../main.jsx');
+
+    expect(registerOfflineAppShell).toHaveBeenCalledOnce();
+    expect(render).toHaveBeenCalledOnce();
+  });
+
   it('publishes the iPhone and PWA metadata from the application head', () => {
     const head = parseIndexHead();
     const viewport = head.querySelector('meta[name="viewport"]');
