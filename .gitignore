@@ -20,6 +20,7 @@ firestore-debug.log
 ui-debug.log
 functions/node_modules
 functions/.env
+# Private production artifacts (including customer phone-index plans)
 artifacts/private/
 .worktrees/
 
