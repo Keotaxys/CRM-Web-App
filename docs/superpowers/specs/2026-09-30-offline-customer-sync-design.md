@@ -226,15 +226,20 @@ Online create ແລະ offline retry ໃຊ້ callable contracts ດຽວກ�
 
 Client ບໍ່ຂຽນ record ນີ້ໂດຍກົງ. UI ໄດ້ຮັບສະເພາະ result/error contract ທີ່ຈຳເປັນ.
 
-### 6.5 Error contract
+### 6.5 Result and error contract
+
+Business outcomes ທີ່ບໍ່ແມ່ນ transport failure ຄືນຜ່ານ result `status` ແລະບໍ່ປອມເປັນ Firebase error code:
+
+- `duplicate-same-branch`: duplicate ທີ່ requester ມີສິດເຫັນ; ຄືນ existing customer ID ໄດ້.
+- `duplicate-other-branch`: duplicate ຕ່າງສາຂາ; ບໍ່ຄືນ PII ຫຼື target identifiers ໃຫ້ Staff/Manager.
+- `review-pending` / `review-rejected`: Admin decision state.
+
+Failures ໃຊ້ສະເພາະ Firebase Callable error codes ມາດຕະຖານ:
 
 - `unauthenticated`: ບໍ່ມີ valid current Firebase session.
 - `permission-denied`: account ບໍ່ approved, profile/claims ບໍ່ກົງ ຫຼື role/branch ປ່ຽນ.
 - `invalid-argument`: malformed fields, image metadata, operation/customer ID ຫຼື phone.
 - `already-exists`: operation ID ເກົ່າກັບ payload digest ຕ່າງກັນ.
-- `duplicate-same-branch`: duplicate ທີ່ requester ມີສິດເຫັນ; ຄືນ existing customer ID ໄດ້.
-- `duplicate-other-branch`: duplicate ຕ່າງສາຂາ; ບໍ່ຄືນ PII ຫຼື target identifiers ໃຫ້ Staff/Manager.
-- `review-pending` / `review-rejected`: Admin decision state.
 - `failed-precondition`: image/checksum/state ບໍ່ກົງ ຫຼື operation ບໍ່ສາມາດ resume ອັດຕະໂນມັດ.
 - `unavailable` / `internal`: retryable infrastructure failure; local outbox ຍັງຢູ່.
 
@@ -302,6 +307,7 @@ Admin notification/page ສະແດງ cross-branch duplicate review ໂດຍ�
 - Queue ບໍ່ເກັບ auth tokens ຫຼື secrets.
 - Service Worker ບໍ່ cache authenticated API responses ຫຼື customer documents.
 - Server-only phone/operation collections ປະຕິເສດ direct client read/write ຜ່ານ Firestore Rules.
+- ຫຼັງ unified callable create flow ຖືກ deploy ແລະກວດສອບແລ້ວ, Firestore Rules ປະຕິເສດ direct client Customer create ເພື່ອບໍ່ໃຫ້ຂ້າມ phone index/idempotency. Existing Customer update/lifecycle permissions ຍັງໃຊ້ contract ເດີມ.
 - Storage Rules contract ເດີມຍັງບັງຄັບ managed paths, approved identity, branch access, MIME ແລະ 5 MB limit. ບໍ່ເພີ່ມ provisional public upload path.
 - Pending/Disabled/Anonymous ບໍ່ສາມາດ Sync. Cached approved identity ເປີດໄດ້ພຽງ local create UI ແລະບໍ່ສາມາດບັງຄັບ server write.
 - Cross-branch duplicate response ບໍ່ເປີດເຜີຍ side-channel ນອກຈາກ boolean conflict ທີ່ຈຳເປັນຕາມຂໍ້ຕົກລົງ.
@@ -399,14 +405,15 @@ Admin notification/page ສະແດງ cross-branch duplicate review ໂດຍ�
 5. Run phone-index migration dry-run and review counts, invalid phones and duplicate groups.
 6. After human approval, apply guarded phone-index backfill and run post-apply dry-run/verification.
 7. Deploy any required indexes and wait for READY. Do not remove preexisting indexes.
-8. Deploy frontend with Service Worker, outbox and unified create flow.
-9. Verify online create first with 0/1/2 images.
-10. Verify offline create, app reload, pending edit, reconnect, partial retry and no-duplicate behavior with controlled accounts.
-11. Verify same-branch conflict, cross-branch privacy, Admin resolution and Pending/Disabled denial.
-12. Compare production Customer IDs/counts, Storage objects and phone-index counts against expected changes.
-13. Monitor callable errors, sync queue failure stages, Service Worker update behavior and storage-quota reports.
+8. Start a short Customer-create freeze, deploy frontend with Service Worker, outbox and unified create flow, and verify the new release is active.
+9. Deploy the reviewed Firestore Rules hardening that denies legacy direct Customer create; keep the captured previous rules as the paired rollback for the previous frontend.
+10. Verify online create first with 0/1/2 images.
+11. Verify offline create, app reload, pending edit, reconnect, partial retry and no-duplicate behavior with controlled accounts.
+12. Verify same-branch conflict, cross-branch privacy, Admin resolution and Pending/Disabled denial.
+13. Compare production Customer IDs/counts, Storage objects and phone-index counts against expected changes, then end the create freeze only after acceptance passes.
+14. Monitor callable errors, sync queue failure stages, Service Worker update behavior and storage-quota reports.
 
-Firestore/Storage Rules ຈະປ່ຽນສະເພາະເມື່ອ required by the reviewed implementation. Server-only collections ຖືກ deny ໂດຍ default rules ແລ້ວ; ບໍ່ເພີ່ມ client write permissions ເພື່ອໃຫ້ offline flow ຜ່ານ.
+Firestore Rules ຈະປ່ຽນເພື່ອປະຕິເສດ legacy direct Customer create ຫຼັງ frontend ໃໝ່ພ້ອມ; server-only collections ຖືກ deny ໂດຍ default rules ແລ້ວ. Storage Rules ບໍ່ຕ້ອງຜ່ອນ ແລະບໍ່ເພີ່ມ client write permissions ເພື່ອໃຫ້ offline flow ຜ່ານ.
 
 Rollback frontend ໃຊ້ production release ກ່ອນ deploy. Functions rollback ໃຊ້ source/inventory ທີ່ capture ໄວ້. Phone index ເປັນ additive server-only data; rollback frontend ບໍ່ຕ້ອງລຶບ index ອັດຕະໂນມັດ. Customer documents ແລະ managed images ທີ່ Sync ສຳເລັດບໍ່ຖືກ mass-delete ໃນ rollback.
 
