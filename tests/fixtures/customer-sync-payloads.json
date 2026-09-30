@@ -1,0 +1,86 @@
+[
+  {
+    "name": "customer photo only",
+    "input": {
+      "customerId": "customer-a",
+      "values": {
+        "status": "ໃໝ່",
+        "phone": "020 5555 1234",
+        "note": "",
+        "name": "ຮ້ານ A",
+        "priority": "VIP",
+        "birthDate": "15-09-1990",
+        "address": "Vientiane"
+      },
+      "expectedImages": {
+        "placePhoto": null,
+        "customerPhoto": {
+          "type": "image/jpeg",
+          "size": 123456,
+          "path": "customers/customer-a/customer-photo",
+          "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    "canonical": {
+      "customerId": "customer-a",
+      "expectedImages": {
+        "customerPhoto": {
+          "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "path": "customers/customer-a/customer-photo",
+          "size": 123456,
+          "type": "image/jpeg"
+        },
+        "placePhoto": null
+      },
+      "schemaVersion": 1,
+      "values": {
+        "address": "Vientiane",
+        "birthDate": "15-09-1990",
+        "name": "ຮ້ານ A",
+        "note": "",
+        "phone": "020 5555 1234",
+        "priority": "VIP",
+        "status": "ໃໝ່"
+      }
+    },
+    "digest": "4f5610e4ebbb3a2514d5b75824c9614a3ed4366816d0fec482b32ee386e4418b"
+  },
+  {
+    "name": "no managed images",
+    "input": {
+      "expectedImages": {
+        "customerPhoto": null,
+        "placePhoto": null
+      },
+      "values": {
+        "phone": "+856 20 7777 9999",
+        "name": "Customer B",
+        "priority": "ທົ່ວໄປ",
+        "status": "ຕິດຕາມ",
+        "birthDate": null,
+        "address": "",
+        "note": "field visit"
+      },
+      "customerId": "customer-b"
+    },
+    "canonical": {
+      "customerId": "customer-b",
+      "expectedImages": {
+        "customerPhoto": null,
+        "placePhoto": null
+      },
+      "schemaVersion": 1,
+      "values": {
+        "address": "",
+        "birthDate": null,
+        "name": "Customer B",
+        "note": "field visit",
+        "phone": "+856 20 7777 9999",
+        "priority": "ທົ່ວໄປ",
+        "status": "ຕິດຕາມ"
+      }
+    },
+    "digest": "8aadfc46a2749a178e382ab23a47148253816c2c471460fd1dc610b70b154edf"
+  }
+]
