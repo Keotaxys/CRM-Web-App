@@ -8,6 +8,7 @@
         "phone": "020 5555 1234",
         "note": "",
         "name": "ຮ້ານ A",
+        "branchId": "020",
         "priority": "VIP",
         "birthDate": "15-09-1990",
         "address": "Vientiane"
@@ -37,6 +38,7 @@
       "values": {
         "address": "Vientiane",
         "birthDate": "15-09-1990",
+        "branchId": "020",
         "name": "ຮ້ານ A",
         "note": "",
         "phone": "020 5555 1234",
@@ -44,7 +46,7 @@
         "status": "ໃໝ່"
       }
     },
-    "digest": "4f5610e4ebbb3a2514d5b75824c9614a3ed4366816d0fec482b32ee386e4418b"
+    "digest": "ce324de50098ce0dd36844071f147304a6f97406d80c1cb3fa013b4736e9683d"
   },
   {
     "name": "no managed images",
@@ -56,8 +58,9 @@
       "values": {
         "phone": "+856 20 7777 9999",
         "name": "Customer B",
+        "branchId": "050",
         "priority": "ທົ່ວໄປ",
-        "status": "ຕິດຕາມ",
+        "status": "ຕິດຕາມຕໍ່",
         "birthDate": null,
         "address": "",
         "note": "field visit"
@@ -74,13 +77,14 @@
       "values": {
         "address": "",
         "birthDate": null,
+        "branchId": "050",
         "name": "Customer B",
         "note": "field visit",
         "phone": "+856 20 7777 9999",
         "priority": "ທົ່ວໄປ",
-        "status": "ຕິດຕາມ"
+        "status": "ຕິດຕາມຕໍ່"
       }
     },
-    "digest": "8aadfc46a2749a178e382ab23a47148253816c2c471460fd1dc610b70b154edf"
+    "digest": "66b229a37ae8f6fe25fb5c8697157710e82ed4cc5c6f7c157ed51bfc7fc6f5a8"
   }
 ]
