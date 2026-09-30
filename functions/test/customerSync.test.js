@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 
 import {
   getCustomerSyncReviewQueueOperation,
+  finalizeCustomerSyncOperation,
   prepareCustomerSyncOperation,
   resolveCustomerSyncConflictOperation,
 } from '../src/customerSync.js';
@@ -67,6 +70,40 @@ function phoneIndexPath(phone = '020 5555 1234') {
 
 function indexedCustomer(customerId, branchId, recordState = 'active') {
   return { customerId, branchId, recordState };
+}
+
+function imageExpectation(customerId, slot, bytes, type = 'image/jpeg') {
+  return {
+    path: `customers/${customerId}/${slot}`,
+    type,
+    size: bytes.length,
+    checksum: createHash('sha256').update(bytes).digest('hex'),
+  };
+}
+
+function objectValue(bytes, contentType = 'image/jpeg', overrides = {}) {
+  return {
+    bytes,
+    metadata: {
+      size: String(bytes.length),
+      contentType,
+      customMetadata: { clientChecksum: 'do-not-trust' },
+      ...overrides,
+    },
+  };
+}
+
+async function preparedState({ images = {}, objects = {}, dataOverrides = {} } = {}) {
+  const state = fakeCustomerSyncFirestore(
+    { 'users/staff-a': profile(staffA) },
+    objects,
+  );
+  const data = makeData({ expectedImages: {
+    customerPhoto: images.customerPhoto ?? null,
+    placePhoto: images.placePhoto ?? null,
+  }, ...dataOverrides });
+  await prepareCustomerSyncOperation(state.services, staffA, data);
+  return { state, data };
 }
 
 test('first prepare creates one Customer operation and phone-key entry; exact retry is stable', async () => {
@@ -418,4 +455,178 @@ test('Admin approval is re-reviewed if the conflict set changes before owner ret
   assert.equal(operation.reviewHistory.length, 1);
   assert.equal(operation.reviewHistory[0].reviewedBy, 'admin-a');
   assert.equal(operation.conflictRefs.length, 2);
+});
+
+test('finalize completes Customers with zero one or two verified managed images', async () => {
+  const customerBytes = Buffer.from('customer-photo-bytes');
+  const placeBytes = Buffer.from('place-photo-bytes');
+  const variants = [
+    { images: {}, objects: {}, paths: [null, null] },
+    {
+      images: { customerPhoto: imageExpectation('customer-a', 'customer-photo', customerBytes) },
+      objects: {
+        'customers/customer-a/customer-photo': objectValue(customerBytes),
+      },
+      paths: ['customers/customer-a/customer-photo', null],
+    },
+    {
+      images: {
+        customerPhoto: imageExpectation('customer-a', 'customer-photo', customerBytes),
+        placePhoto: imageExpectation('customer-a', 'place-photo', placeBytes, 'image/webp'),
+      },
+      objects: {
+        'customers/customer-a/customer-photo': objectValue(customerBytes),
+        'customers/customer-a/place-photo': objectValue(placeBytes, 'image/webp'),
+      },
+      paths: ['customers/customer-a/customer-photo', 'customers/customer-a/place-photo'],
+    },
+  ];
+
+  for (const variant of variants) {
+    const { state, data } = await preparedState(variant);
+    const result = await finalizeCustomerSyncOperation(state.services, staffA, {
+      operationId: data.operationId,
+      customerId: data.customerId,
+      payloadDigest: data.payloadDigest,
+    });
+    assert.deepEqual(result, {
+      status: 'complete',
+      customerId: 'customer-a',
+      imageStoragePath: variant.paths[0],
+      placeImageStoragePath: variant.paths[1],
+    });
+    const customer = state.documents.get('customers/customer-a');
+    assert.equal(customer.imageStoragePath, variant.paths[0]);
+    assert.equal(customer.placeImageStoragePath, variant.paths[1]);
+    assert.equal(
+      state.documents.get(`customerSyncOperations/${data.operationId}`).status,
+      'complete',
+    );
+  }
+});
+
+test('finalize rejects missing objects and tampered path MIME size or bytes', async (t) => {
+  const expectedBytes = Buffer.from('expected-image-bytes');
+  const expected = imageExpectation('customer-a', 'customer-photo', expectedBytes);
+  const cases = [
+    ['missing object', {}, null],
+    ['wrong MIME', {
+      'customers/customer-a/customer-photo': objectValue(expectedBytes, 'image/png'),
+    }, null],
+    ['wrong metadata size', {
+      'customers/customer-a/customer-photo': objectValue(expectedBytes, 'image/jpeg', { size: '999' }),
+    }, null],
+    ['wrong byte size', {
+      'customers/customer-a/customer-photo': objectValue(Buffer.from('short')),
+    }, null],
+    ['wrong byte checksum despite custom metadata', {
+      'customers/customer-a/customer-photo': objectValue(Buffer.alloc(expectedBytes.length, 7)),
+    }, null],
+    ['tampered managed path', {
+      'customers/customer-a/customer-photo': objectValue(expectedBytes),
+    }, 'customers/other/customer-photo'],
+  ];
+
+  for (const [name, objects, tamperedPath] of cases) {
+    await t.test(name, async () => {
+      const { state, data } = await preparedState({
+        images: { customerPhoto: expected },
+        objects,
+      });
+      if (tamperedPath) {
+        const path = `customerSyncOperations/${data.operationId}`;
+        const operation = state.documents.get(path);
+        state.documents.set(path, {
+          ...operation,
+          expectedImages: {
+            ...operation.expectedImages,
+            customerPhoto: { ...operation.expectedImages.customerPhoto, path: tamperedPath },
+          },
+        });
+      }
+      await assert.rejects(
+        () => finalizeCustomerSyncOperation(state.services, staffA, {
+          operationId: data.operationId,
+          customerId: data.customerId,
+          payloadDigest: data.payloadDigest,
+        }),
+        (error) => error.code === 'failed-precondition',
+      );
+      assert.equal(state.documents.get('customers/customer-a').imageStoragePath, null);
+      assert.equal(
+        state.documents.get(`customerSyncOperations/${data.operationId}`).status,
+        'prepared',
+      );
+    });
+  }
+});
+
+test('finalize enforces owner and exact operation identifiers before reading Storage', async () => {
+  const bytes = Buffer.from('customer-photo-bytes');
+  const expected = imageExpectation('customer-a', 'customer-photo', bytes);
+  const { state, data } = await preparedState({
+    images: { customerPhoto: expected },
+    objects: { 'customers/customer-a/customer-photo': objectValue(bytes) },
+  });
+  state.documents.set('users/manager-b', profile(managerB));
+
+  for (const [actor, request, code] of [
+    [managerB, { operationId: data.operationId, customerId: data.customerId, payloadDigest: data.payloadDigest }, 'permission-denied'],
+    [staffA, { operationId: data.operationId, customerId: 'customer-b', payloadDigest: data.payloadDigest }, 'already-exists'],
+    [staffA, { operationId: data.operationId, customerId: data.customerId, payloadDigest: '0'.repeat(64) }, 'already-exists'],
+  ]) {
+    await assert.rejects(
+      () => finalizeCustomerSyncOperation(state.services, actor, request),
+      (error) => error.code === code,
+    );
+  }
+  assert.equal(state.objectReads.length, 0);
+});
+
+test('duplicate finalize is idempotent and does not re-read Storage', async () => {
+  const bytes = Buffer.from('customer-photo-bytes');
+  const expected = imageExpectation('customer-a', 'customer-photo', bytes);
+  const { state, data } = await preparedState({
+    images: { customerPhoto: expected },
+    objects: { 'customers/customer-a/customer-photo': objectValue(bytes) },
+  });
+  const request = {
+    operationId: data.operationId,
+    customerId: data.customerId,
+    payloadDigest: data.payloadDigest,
+  };
+  const first = await finalizeCustomerSyncOperation(state.services, staffA, request);
+  const reads = state.objectReads.length;
+  const retry = await finalizeCustomerSyncOperation(state.services, staffA, request);
+  assert.deepEqual(retry, first);
+  assert.equal(state.objectReads.length, reads);
+});
+
+test('partial upload remains resumable without writing either managed path', async () => {
+  const customerBytes = Buffer.from('customer-photo-bytes');
+  const placeBytes = Buffer.from('place-photo-bytes');
+  const customerPhoto = imageExpectation('customer-a', 'customer-photo', customerBytes);
+  const placePhoto = imageExpectation('customer-a', 'place-photo', placeBytes, 'image/webp');
+  const { state, data } = await preparedState({
+    images: { customerPhoto, placePhoto },
+    objects: { 'customers/customer-a/customer-photo': objectValue(customerBytes) },
+  });
+  const request = {
+    operationId: data.operationId,
+    customerId: data.customerId,
+    payloadDigest: data.payloadDigest,
+  };
+
+  await assert.rejects(
+    () => finalizeCustomerSyncOperation(state.services, staffA, request),
+    (error) => error.code === 'failed-precondition',
+  );
+  assert.equal(state.documents.get('customers/customer-a').imageStoragePath, null);
+  assert.equal(state.documents.get('customers/customer-a').placeImageStoragePath, null);
+  state.putObject('customers/customer-a/place-photo', placeBytes, {
+    size: String(placeBytes.length), contentType: 'image/webp',
+  });
+  assert.equal((await finalizeCustomerSyncOperation(
+    state.services, staffA, request,
+  )).status, 'complete');
 });

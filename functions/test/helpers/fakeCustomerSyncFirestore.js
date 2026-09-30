@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 
 function clone(value) {
   return value === undefined ? undefined : structuredClone(value);
@@ -143,15 +144,60 @@ function createDatabase(documents, writes, retry) {
   };
 }
 
-export function fakeCustomerSyncFirestore(initialDocuments = {}) {
+function createBucket(objects, objectReads) {
+  return {
+    file(path) {
+      return {
+        async getMetadata() {
+          objectReads.push({ path, operation: 'metadata' });
+          const object = objects.get(path);
+          if (!object) {
+            const error = new Error('Object not found');
+            error.code = 404;
+            throw error;
+          }
+          return [clone(object.metadata)];
+        },
+        async download() {
+          objectReads.push({ path, operation: 'download' });
+          const object = objects.get(path);
+          if (!object) {
+            const error = new Error('Object not found');
+            error.code = 404;
+            throw error;
+          }
+          return [Buffer.from(object.bytes)];
+        },
+      };
+    },
+  };
+}
+
+export function fakeCustomerSyncFirestore(initialDocuments = {}, initialObjects = {}) {
   const documents = new Map(Object.entries(initialDocuments)
     .map(([path, value]) => [path, clone(value)]));
+  const objects = new Map(Object.entries(initialObjects).map(([path, value]) => [path, {
+    bytes: Buffer.from(value.bytes),
+    metadata: clone(value.metadata),
+  }]));
+  const objectReads = [];
   const writes = [];
   const retry = { beforeRetry: null };
   return {
-    services: { db: createDatabase(documents, writes, retry) },
+    services: {
+      db: createDatabase(documents, writes, retry),
+      bucket: createBucket(objects, objectReads),
+    },
     documents,
+    objects,
+    objectReads,
     writes,
+    putObject(path, bytes, metadata) {
+      objects.set(path, { bytes: Buffer.from(bytes), metadata: clone(metadata) });
+    },
+    deleteObject(path) {
+      objects.delete(path);
+    },
     retryNextTransaction(beforeRetry) {
       retry.beforeRetry = beforeRetry;
     },

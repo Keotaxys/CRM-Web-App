@@ -16,6 +16,8 @@ import { createGiftCampaignOperation, createGiftItemOperation, updateGiftCampaig
 import { adjustGiftStockOperation, cancelGiftAllocationOperation, confirmGiftAllocationOperation, createGiftAllocationOperation, receiveGiftStockOperation, setGiftLowStockThresholdOperation } from './giftInventory.js';
 import { amendGiftDistributionOperation, cancelGiftDistributionOperation, recordGiftDistributionOperation } from './giftDistribution.js';
 import { GiftOperationError } from './giftDomain.js';
+import { CustomerSyncError } from './customerSyncDomain.js';
+import { finalizeCustomerSyncOperation, getCustomerSyncReviewQueueOperation, prepareCustomerSyncOperation, resolveCustomerSyncConflictOperation } from './customerSync.js';
 
 initializeApp();
 setGlobalOptions({ region: 'asia-southeast1', maxInstances: 10 });
@@ -29,6 +31,7 @@ const CALLABLE_ERROR_CODES = new Set([
   'not-found',
   'permission-denied',
   'unauthenticated',
+  'unavailable',
 ]);
 
 function callable(operation, options = {}) {
@@ -40,8 +43,19 @@ function callable(operation, options = {}) {
       return await operation(services, actor, request.data ?? {});
     }
     catch (error) {
-      console.error('Callable rejected', { operation: operation.name, message: error.message });
-      if ((error instanceof SalesOperationError || error instanceof GiftOperationError)
+      const code = CALLABLE_ERROR_CODES.has(error?.code) ? error.code : 'internal';
+      const message = error instanceof CustomerSyncError
+        ? error.message
+        : 'Callable operation failed';
+      console.error('Callable rejected', {
+        operation: operation.name,
+        stage: 'callable',
+        code,
+        message,
+      });
+      if ((error instanceof SalesOperationError
+          || error instanceof GiftOperationError
+          || error instanceof CustomerSyncError)
           && CALLABLE_ERROR_CODES.has(error.code)) {
         throw new HttpsError(error.code, error.message);
       }
@@ -87,6 +101,10 @@ export const adjustGiftStock = callable(adjustGiftStockOperation);
 export const recordGiftDistribution = callable(recordGiftDistributionOperation);
 export const amendGiftDistribution = callable(amendGiftDistributionOperation);
 export const cancelGiftDistribution = callable(cancelGiftDistributionOperation);
+export const prepareCustomerSync = callable(prepareCustomerSyncOperation);
+export const finalizeCustomerSync = callable(finalizeCustomerSyncOperation);
+export const getCustomerSyncReviewQueue = callable(getCustomerSyncReviewQueueOperation);
+export const resolveCustomerSyncConflict = callable(resolveCustomerSyncConflictOperation);
 
 export const cleanupExpiredTrash = callable(async (currentServices, actor) => {
   assertAdmin(actor); const now = new Date();

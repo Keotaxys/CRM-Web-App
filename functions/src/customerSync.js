@@ -1,9 +1,12 @@
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 
 import { profileMatchesActor } from './authz.js';
 import {
   CustomerSyncError,
   customerCreateFields,
+  expectedManagedImages,
   validatePrepareCustomerSyncInput,
 } from './customerSyncDomain.js';
 
@@ -17,6 +20,11 @@ const PREPARE_KEYS = new Set([
 ]);
 const REVIEW_DECISIONS = new Set(['approve', 'reject']);
 const OPERATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const SHA_256_PATTERN = /^[a-f0-9]{64}$/u;
+const CUSTOMER_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
+const FINALIZE_KEYS = new Set(['operationId', 'customerId', 'payloadDigest']);
+const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_IMAGE_BYTES = 5_000_000;
 
 function fail(code, message) {
   throw new CustomerSyncError(code, message);
@@ -454,5 +462,165 @@ export async function resolveCustomerSyncConflictOperation({ db }, actor, data) 
       operationId: request.operationId,
       status: request.decision === 'approve' ? 'approved' : 'rejected',
     };
+  });
+}
+
+function finalizationRequest(data) {
+  assertOnlyKeys(data, FINALIZE_KEYS, 'Customer finalization request');
+  if (!OPERATION_ID_PATTERN.test(data.operationId ?? '')) {
+    fail('invalid-argument', 'Operation ID is invalid');
+  }
+  if (typeof data.customerId !== 'string' || !CUSTOMER_ID_PATTERN.test(data.customerId)) {
+    fail('invalid-argument', 'Customer ID is invalid');
+  }
+  if (typeof data.payloadDigest !== 'string' || !SHA_256_PATTERN.test(data.payloadDigest)) {
+    fail('invalid-argument', 'Payload digest is invalid');
+  }
+  return {
+    operationId: data.operationId,
+    customerId: data.customerId,
+    payloadDigest: data.payloadDigest,
+  };
+}
+
+function assertFinalizationOperation(operation, actor, request) {
+  if (!operation) fail('failed-precondition', 'Customer sync operation does not exist');
+  if (operation.ownerUid !== actor.uid) {
+    fail('permission-denied', 'Customer sync operation belongs to another user');
+  }
+  if (operation.customerId !== request.customerId
+    || operation.payloadDigest !== request.payloadDigest) {
+    fail('already-exists', 'Operation ID was already used with another payload');
+  }
+}
+
+function assertFinalizationCustomer(customer, operation) {
+  if (!customer
+    || customer.createdBy !== operation.ownerUid
+    || customer.branchId !== operation.branchId) {
+    fail('failed-precondition', 'Prepared Customer state is inconsistent');
+  }
+}
+
+function storedExpectedImages(operation) {
+  try {
+    return expectedManagedImages(operation.customerId, operation.expectedImages ?? {});
+  } catch (error) {
+    if (error instanceof CustomerSyncError) {
+      fail('failed-precondition', 'Stored image manifest is invalid');
+    }
+    throw error;
+  }
+}
+
+async function verifiedObject(bucket, expected) {
+  if (expected === null) return null;
+  const file = bucket.file(expected.path);
+  let metadata;
+  let bytes;
+  try {
+    [metadata] = await file.getMetadata();
+    [bytes] = await file.download();
+  } catch (error) {
+    if (error?.code === 404 || error?.code === '404') {
+      fail('failed-precondition', 'Expected managed image is missing');
+    }
+    throw new CustomerSyncError('unavailable', 'Managed image verification is unavailable');
+  }
+
+  const actualBytes = Buffer.from(bytes);
+  const metadataSize = Number(metadata?.size);
+  const contentType = metadata?.contentType;
+  if (!Number.isSafeInteger(metadataSize)
+    || metadataSize < 1
+    || metadataSize > MAX_IMAGE_BYTES
+    || actualBytes.length < 1
+    || actualBytes.length > MAX_IMAGE_BYTES
+    || metadataSize !== actualBytes.length
+    || actualBytes.length !== expected.size) {
+    fail('failed-precondition', 'Managed image size does not match the prepared operation');
+  }
+  if (!IMAGE_TYPES.has(contentType) || contentType !== expected.type) {
+    fail('failed-precondition', 'Managed image content type does not match the prepared operation');
+  }
+  const checksum = createHash('sha256').update(actualBytes).digest('hex');
+  if (checksum !== expected.checksum) {
+    fail('failed-precondition', 'Managed image checksum does not match the prepared operation');
+  }
+  return expected.path;
+}
+
+function completeResult(operation, images) {
+  return {
+    status: 'complete',
+    customerId: operation.customerId,
+    imageStoragePath: images.customerPhoto,
+    placeImageStoragePath: images.placePhoto,
+  };
+}
+
+async function readFinalizationState(db, actor, request) {
+  const operationRef = db.doc(`customerSyncOperations/${request.operationId}`);
+  const customerRef = db.doc(`customers/${request.customerId}`);
+  const [profileSnapshot, operationSnapshot, customerSnapshot] = await Promise.all([
+    db.doc(`users/${actor.uid}`).get(),
+    operationRef.get(),
+    customerRef.get(),
+  ]);
+  assertMatchingProfile(actor, profileSnapshot);
+  const operation = operationSnapshot.exists ? operationSnapshot.data() : null;
+  assertFinalizationOperation(operation, actor, request);
+  assertFinalizationCustomer(customerSnapshot.exists ? customerSnapshot.data() : null, operation);
+  return { operationRef, customerRef, operation };
+}
+
+export async function finalizeCustomerSyncOperation({ db, bucket }, actor, data) {
+  const request = finalizationRequest(data);
+  const initial = await readFinalizationState(db, actor, request);
+  if (initial.operation.status === 'complete') return initial.operation.finalResult;
+  if (initial.operation.status !== 'prepared') {
+    fail('failed-precondition', 'Customer sync operation is not prepared');
+  }
+
+  const expectedImages = storedExpectedImages(initial.operation);
+  const verifiedImages = {
+    customerPhoto: await verifiedObject(bucket, expectedImages.customerPhoto),
+    placePhoto: await verifiedObject(bucket, expectedImages.placePhoto),
+  };
+  const initialManifest = JSON.stringify(expectedImages);
+
+  return db.runTransaction(async (transaction) => {
+    const [profileSnapshot, operationSnapshot, customerSnapshot] = await Promise.all([
+      transaction.get(db.doc(`users/${actor.uid}`)),
+      transaction.get(initial.operationRef),
+      transaction.get(initial.customerRef),
+    ]);
+    assertMatchingProfile(actor, profileSnapshot);
+    const operation = operationSnapshot.exists ? operationSnapshot.data() : null;
+    assertFinalizationOperation(operation, actor, request);
+    assertFinalizationCustomer(customerSnapshot.exists ? customerSnapshot.data() : null, operation);
+    if (operation.status === 'complete') return operation.finalResult;
+    if (operation.status !== 'prepared') {
+      fail('failed-precondition', 'Customer sync operation is not prepared');
+    }
+    if (JSON.stringify(storedExpectedImages(operation)) !== initialManifest) {
+      fail('failed-precondition', 'Stored image manifest changed during finalization');
+    }
+
+    const timestamp = FieldValue.serverTimestamp();
+    const result = completeResult(operation, verifiedImages);
+    transaction.update(initial.customerRef, {
+      imageStoragePath: verifiedImages.customerPhoto,
+      placeImageStoragePath: verifiedImages.placePhoto,
+      updatedBy: actor.uid,
+      updatedAt: timestamp,
+    });
+    transaction.update(initial.operationRef, {
+      status: 'complete',
+      finalResult: result,
+      completedAt: timestamp,
+      updatedAt: timestamp,
+    });
+    return result;
   });
 }
