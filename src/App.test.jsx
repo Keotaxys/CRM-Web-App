@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   auth: { claims: { role: 'branch_manager', branchId: '010' }, loading: false, state: 'approved' },
+  offlineProvider: vi.fn(({ children }) => children),
 }));
 
 vi.mock('./context/AuthContext', () => ({ default: ({ children }) => children }));
+vi.mock('./offline/OfflineSyncProvider', () => ({ default: mocks.offlineProvider }));
 vi.mock('./auth/useAuth', () => ({ useAuth: () => mocks.auth }));
 vi.mock('./birthdays/BirthdayRemindersProvider', () => ({ default: ({ children }) => children }));
 vi.mock('./gifts/GiftLowStockProvider', () => ({ default: ({ children }) => children }));
@@ -34,6 +36,7 @@ describe('App gift notification routes', () => {
     mocks.auth = { claims: { role: 'branch_manager', branchId: '010' }, loading: false, state: 'approved' };
     at(path);
     expect(await screen.findByText(page)).toBeInTheDocument();
+    expect(mocks.offlineProvider).toHaveBeenCalled();
   });
 
   it.each([

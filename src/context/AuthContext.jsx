@@ -7,9 +7,18 @@ import {
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  getDocFromCache,
+  getDocFromServer,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
-import { deriveAuthState, pendingProfilePayload } from '../auth/authModel';
+import { pendingProfilePayload } from '../auth/authModel';
+import { resolveAuthIdentity } from '../auth/offlineAuth';
+import { cacheOfflineIdentity, readOfflineIdentity } from '../offline/offlineDb';
 import { AuthContext } from './AuthContextObject';
 
 export default function AuthProvider({ children }) {
@@ -18,6 +27,7 @@ export default function AuthProvider({ children }) {
   const [claims, setClaims] = useState({});
   const [state, setState] = useState('anonymous');
   const [loading, setLoading] = useState(true);
+  const [verifiedOnlineAt, setVerifiedOnlineAt] = useState(null);
 
   const loadIdentity = useCallback(async (currentUser, forceRefresh = false) => {
     if (!currentUser) {
@@ -25,18 +35,31 @@ export default function AuthProvider({ children }) {
       setProfile(null);
       setClaims({});
       setState('anonymous');
+      setVerifiedOnlineAt(null);
       setLoading(false);
       return;
     }
-    const [profileSnapshot, token] = await Promise.all([
-      getDoc(doc(db, 'users', currentUser.uid)),
-      currentUser.getIdTokenResult(forceRefresh),
-    ]);
-    const nextProfile = profileSnapshot.exists() ? { uid: currentUser.uid, ...profileSnapshot.data() } : null;
+    const identity = await resolveAuthIdentity(currentUser, forceRefresh, {
+      readServerProfile: async (uid) => {
+        const snapshot = await getDocFromServer(doc(db, 'users', uid));
+        return snapshot.exists() ? { uid, ...snapshot.data() } : null;
+      },
+      readCachedProfile: async (uid) => {
+        const snapshot = await getDocFromCache(doc(db, 'users', uid));
+        return snapshot.exists() ? { uid, ...snapshot.data() } : null;
+      },
+      readTokenClaims: async (target, refresh) => (
+        (await target.getIdTokenResult(refresh)).claims ?? {}
+      ),
+      readIdentity: readOfflineIdentity,
+      cacheIdentity: cacheOfflineIdentity,
+      now: () => Date.now(),
+    });
     setUser(currentUser);
-    setProfile(nextProfile);
-    setClaims(token.claims ?? {});
-    setState(deriveAuthState(currentUser, nextProfile, token.claims));
+    setProfile(identity.profile);
+    setClaims(identity.claims);
+    setState(identity.state);
+    setVerifiedOnlineAt(identity.verifiedOnlineAt);
     setLoading(false);
   }, []);
 
@@ -48,6 +71,7 @@ export default function AuthProvider({ children }) {
       setProfile(null);
       setClaims({});
       setState(currentUser ? 'pending' : 'anonymous');
+      setVerifiedOnlineAt(null);
       setLoading(false);
     });
   }), [loadIdentity]);
@@ -77,12 +101,19 @@ export default function AuthProvider({ children }) {
     await ensurePendingProfile(credential.user, { name: credential.user.displayName, photoURL: credential.user.photoURL });
     return credential.user;
   }, [ensurePendingProfile]);
-  const logout = useCallback(() => signOut(auth), []);
+  const performLogout = useCallback(() => signOut(auth), []);
   const refreshProfile = useCallback(() => loadIdentity(auth.currentUser, true), [loadIdentity]);
 
   const value = useMemo(() => ({
-    user, profile, claims, state, loading, login, register, loginWithGoogle, logout, refreshProfile,
-  }), [user, profile, claims, state, loading, login, register, loginWithGoogle, logout, refreshProfile]);
+    user, profile, claims, state, loading, verifiedOnlineAt,
+    login, register, loginWithGoogle,
+    logout: performLogout,
+    performLogout,
+    refreshProfile,
+  }), [
+    user, profile, claims, state, loading, verifiedOnlineAt,
+    login, register, loginWithGoogle, performLogout, refreshProfile,
+  ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

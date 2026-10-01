@@ -1,5 +1,10 @@
 import { initializeApp } from "firebase/app";
-import { getFirestore } from "firebase/firestore"; // ສຳລັບຖານຂໍ້ມູນລູກຄ້າ
+import {
+    initializeFirestore,
+    memoryLocalCache,
+    persistentLocalCache,
+    persistentMultipleTabManager,
+} from "firebase/firestore";
 import { getAuth } from "firebase/auth";           // ສຳລັບລະບົບ Login ພະນັກງານ
 import { getStorage } from "firebase/storage";
 import { getFunctions } from "firebase/functions";
@@ -17,7 +22,31 @@ const firebaseConfig = {
 
 // ເປີດໃຊ້ງານ Firebase
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+
+export function initializeCrmFirestore(appInstance, sdk = {
+    initializeFirestore,
+    memoryLocalCache,
+    persistentLocalCache,
+    persistentMultipleTabManager,
+}) {
+    try {
+        return sdk.initializeFirestore(appInstance, {
+            localCache: sdk.persistentLocalCache({
+                tabManager: sdk.persistentMultipleTabManager(),
+            }),
+        });
+    } catch (error) {
+        const code = typeof error?.code === 'string'
+            ? error.code.replace(/^firestore\//u, '')
+            : '';
+        if (!['failed-precondition', 'unimplemented'].includes(code)) throw error;
+        return sdk.initializeFirestore(appInstance, {
+            localCache: sdk.memoryLocalCache(),
+        });
+    }
+}
+
+export const db = initializeCrmFirestore(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const functions = getFunctions(app, 'asia-southeast1');
