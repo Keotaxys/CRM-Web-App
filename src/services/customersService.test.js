@@ -35,7 +35,9 @@ import {
   acknowledgeBirthdayGreeting,
   changeCustomerStatus,
   createCustomer,
+  offlineCustomerValues,
   reserveCustomerId,
+  reserveCustomerSyncOperationId,
   rollbackCustomerCreate,
 } from './customersService';
 
@@ -65,6 +67,42 @@ describe('customersService create lifecycle', () => {
     expect(reserveCustomerId()).toBe('reserved-customer');
     expect(mocks.collection).toHaveBeenCalledWith({}, 'customers');
     expect(mocks.setDoc).not.toHaveBeenCalled();
+  });
+
+  it('creates a secure operation id without writing customer data', () => {
+    const cryptoImpl = { randomUUID: vi.fn(() => '11111111-1111-4111-8111-111111111111') };
+
+    expect(reserveCustomerSyncOperationId(cryptoImpl))
+      .toBe('11111111-1111-4111-8111-111111111111');
+    expect(cryptoImpl.randomUUID).toHaveBeenCalledOnce();
+    expect(mocks.setDoc).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when secure operation id generation is unavailable', () => {
+    expect(() => reserveCustomerSyncOperationId({})).toThrow(/Secure UUID/);
+  });
+
+  it('keeps only supported offline fields and enforces the staff claim branch', () => {
+    expect(offlineCustomerValues({
+      name: 'Customer', phone: '020', address: 'Address', status: 'ໃໝ່',
+      priority: 'VIP', branchId: '999', note: 'Note', gps: 'https://maps.example',
+      birthDate: '01-01-1990', injectedRole: 'admin',
+    }, identity)).toEqual({
+      name: 'Customer', phone: '020', address: 'Address', status: 'ໃໝ່',
+      priority: 'VIP', branchId: '010', note: 'Note', gps: 'https://maps.example',
+      location: null, birthDate: '01-01-1990',
+    });
+  });
+
+  it('uses the explicitly selected branch for an Admin offline create', () => {
+    const adminIdentity = {
+      user: { uid: 'admin-1' },
+      claims: { role: 'admin', branchId: null, accountStatus: 'approved' },
+    };
+
+    expect(offlineCustomerValues({
+      name: 'Customer', phone: '020', status: 'ໃໝ່', priority: 'ທົ່ວໄປ', branchId: '020',
+    }, adminIdentity).branchId).toBe('020');
   });
 
   it('creates the customer at the reserved id after preprocessing completes', async () => {

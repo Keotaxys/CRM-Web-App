@@ -33,6 +33,23 @@ describe('CustomerForm image and branch policy', () => {
     expect(container.querySelector('form')).toHaveClass('ui-glass-card--padded');
   });
 
+  it('restores pending local image files into both upload slots', () => {
+    const customerPhoto = new File(['customer'], 'pending-customer.jpg', { type: 'image/jpeg' });
+    const placePhoto = new File(['place'], 'pending-place.jpg', { type: 'image/jpeg' });
+
+    render(
+      <CustomerForm
+        initial={{ name: 'Pending Customer', phone: '02055551234' }}
+        initialFiles={{ customerPhoto, placePhoto }}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('pending-customer.jpg')).toBeInTheDocument();
+    expect(screen.getByText('pending-place.jpg')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'ປ່ຽນຮູບລູກຄ້າ' })).toBeInTheDocument();
+  });
+
   it('shows branch selection only for an Admin creating a customer', () => {
     const { rerender } = render(<CustomerForm onSubmit={vi.fn()} />);
     expect(screen.queryByText('ສາຂາ')).not.toBeInTheDocument();

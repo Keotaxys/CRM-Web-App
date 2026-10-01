@@ -2,14 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import Navbar from '../components/Navbar';
+import { useOfflineSync } from '../offline/useOfflineSync';
+import {
+  canonicalizeCustomerSyncPayload,
+  createPendingCustomerRecord,
+  digestCanonicalPayload,
+  withPendingCustomerEdit,
+} from '../offline/offlineModel';
 import { customerImagePath } from '../shared/imagePaths';
 import {
   abortCustomerUploads,
   changeCustomerStatus,
-  createCustomer,
   getCustomer,
+  offlineCustomerValues,
   reserveCustomerId,
-  rollbackCustomerCreate,
+  reserveCustomerSyncOperationId,
   updateCustomer,
 } from '../services/customersService';
 import { prepareImage, uploadPreparedImage } from '../services/imageService';
@@ -19,6 +26,8 @@ import CustomerForm from './CustomerForm';
 const ERROR_MESSAGES = Object.freeze({
   'image-processing': 'ຈັດການຮູບບໍ່ສຳເລັດ. ກະລຸນາເລືອກຮູບ JPEG, PNG, WebP, HEIC ຫຼື HEIF ແລ້ວລອງໃໝ່.',
   'image-upload': 'ອັບໂຫຼດຮູບບໍ່ສຳເລັດ. ກະລຸນາກວດອິນເຕີເນັດແລ້ວລອງໃໝ່.',
+  'local-save': 'ບັນທຶກຂໍ້ມູນໄວ້ໃນອຸປະກອນບໍ່ສຳເລັດ. ກະລຸນາກວດພື້ນທີ່ຈັດເກັບແລ້ວລອງໃໝ່.',
+  'local-edit-blocked': 'ຂໍ້ມູນນີ້ເລີ່ມ Sync ແລ້ວ ຈຶ່ງຍັງບໍ່ສາມາດແກ້ໄຂໃນອຸປະກອນໄດ້. ກະລຸນາລໍຖ້າໃຫ້ Sync ສຳເລັດ ຫຼື ລອງໃໝ່.',
   'customer-save': 'ບັນທຶກຂໍ້ມູນລູກຄ້າບໍ່ສຳເລັດ. ກະລຸນາລອງໃໝ່.',
 });
 
@@ -75,6 +84,47 @@ async function prepareSelectedImages(files = {}) {
   return prepared;
 }
 
+function blobArrayBuffer(blob) {
+  if (typeof blob?.arrayBuffer === 'function') return blob.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => resolve(reader.result), { once: true });
+    reader.addEventListener('error', () => reject(reader.error), { once: true });
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+async function imageChecksum(blob, cryptoImpl = globalThis.crypto) {
+  if (!cryptoImpl?.subtle?.digest) throw new Error('Web Crypto SHA-256 is unavailable');
+  const digest = await cryptoImpl.subtle.digest('SHA-256', await blobArrayBuffer(blob));
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function prepareLocalImages(customerId, files = {}, existing = null) {
+  const images = { customerPhoto: null, placePhoto: null };
+  const expectedImages = { customerPhoto: null, placePhoto: null };
+  for (const [slot, pathSlot] of [['customerPhoto', 'customer'], ['placePhoto', 'place']]) {
+    const selected = files[slot] ?? null;
+    if (!selected) continue;
+    if (selected === existing?.images?.[slot] && existing.record.imageRefs?.[slot]) {
+      images[slot] = selected;
+      expectedImages[slot] = existing.record.imageRefs[slot];
+      continue;
+    }
+    const prepared = await prepareImage(selected);
+    images[slot] = prepared;
+    expectedImages[slot] = {
+      path: customerImagePath(customerId, pathSlot),
+      type: prepared.type,
+      size: prepared.size,
+      checksum: await imageChecksum(prepared),
+    };
+  }
+  return { images, expectedImages };
+}
+
 async function uploadCustomerImages(customerId, preparedFiles, onUploaded = () => {}) {
   const images = {};
 
@@ -105,23 +155,51 @@ export default function CustomerFormPage() {
   const { id } = useParams();
   const edit = Boolean(id);
   const identity = useAuth();
+  const {
+    editLocalCustomer,
+    getLocalCustomer,
+    saveLocalCustomer,
+    syncNow,
+  } = useOfflineSync();
   const navigate = useNavigate();
   const [initial, setInitial] = useState(null);
+  const [initialFiles, setInitialFiles] = useState({});
+  const [localPending, setLocalPending] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const reservedCustomerId = useRef(null);
+  const reservedOperationId = useRef(null);
 
   useEffect(() => {
     if (!edit) {
+      setLocalPending(null);
+      setInitialFiles({});
       setInitial({});
       return;
     }
 
-    getCustomer(id)
-      .then(setInitial)
-      .catch(() => setError('ບໍ່ພົບລູກຄ້າ'));
-  }, [edit, id]);
+    let active = true;
+    (async () => {
+      const local = await getLocalCustomer(id);
+      if (!active) return;
+      if (local) {
+        setLocalPending(local);
+        setInitial({ id, ...local.record.values });
+        setInitialFiles(local.images);
+        return;
+      }
+      setLocalPending(null);
+      setInitialFiles({});
+      const remote = await getCustomer(id);
+      if (!active) return;
+      if (!remote) throw new Error('Customer not found');
+      setInitial(remote);
+    })().catch(() => {
+      if (active) setError('ບໍ່ພົບລູກຄ້າ');
+    });
+    return () => { active = false; };
+  }, [edit, getLocalCustomer, id]);
 
   const submit = async (values, files) => {
     if (submitting.current) return;
@@ -132,20 +210,58 @@ export default function CustomerFormPage() {
 
     let stage = 'image-processing';
     let customerId = edit ? id : null;
-    let createdCustomer = false;
     let uploadedEditImage = false;
     let preparedFiles = {};
 
     try {
-      preparedFiles = await prepareSelectedImages(files);
-
-      if (!edit) {
-        customerId = reservedCustomerId.current || reserveCustomerId();
+      if (!edit || localPending) {
+        if (localPending && localPending.record.checkpoint !== 'local_saved') {
+          stage = 'local-edit-blocked';
+          throw new Error('Pending customer edit is locked after synchronization starts');
+        }
+        customerId = edit ? id : (reservedCustomerId.current || reserveCustomerId());
         reservedCustomerId.current = customerId;
-        stage = 'customer-save';
-        await createCustomer(values, identity, customerId);
-        createdCustomer = true;
+        const operationId = edit
+          ? localPending.record.operationId
+          : (reservedOperationId.current || reserveCustomerSyncOperationId());
+        reservedOperationId.current = operationId;
+        const prepared = await prepareLocalImages(customerId, files, localPending);
+        preparedFiles = prepared.images;
+        const localValues = offlineCustomerValues(values, identity);
+        const canonical = canonicalizeCustomerSyncPayload({
+          customerId,
+          values: localValues,
+          expectedImages: prepared.expectedImages,
+        });
+        const payloadDigest = await digestCanonicalPayload(canonical);
+        const now = Date.now();
+        const record = localPending
+          ? withPendingCustomerEdit(localPending.record, {
+            values: localValues,
+            imageRefs: prepared.expectedImages,
+            payloadDigest,
+            now,
+          })
+          : createPendingCustomerRecord({
+            operationId,
+            customerId,
+            ownerUid: identity.user.uid,
+            ownerRoleAtCreate: identity.claims.role,
+            ownerBranchIdAtCreate: localValues.branchId,
+            values: localValues,
+            imageRefs: prepared.expectedImages,
+            payloadDigest,
+            now,
+          });
+        stage = 'local-save';
+        const save = localPending ? editLocalCustomer : saveLocalCustomer;
+        await save({ record, images: prepared.images });
+        navigate(`/customers/${customerId}`);
+        syncNow().catch(() => {});
+        return;
       }
+
+      preparedFiles = await prepareSelectedImages(files);
 
       stage = 'image-upload';
       const images = await uploadCustomerImages(
@@ -157,41 +273,31 @@ export default function CustomerFormPage() {
       );
 
       stage = 'customer-save';
-      const statusChanged = edit && initial.status !== values.status;
-      const editableValues = edit ? { ...values } : {};
+      const statusChanged = initial.status !== values.status;
+      const editableValues = { ...values };
 
       if (statusChanged) delete editableValues.status;
 
-      if (edit || Object.keys(images).length) {
-        await updateCustomer(
-          customerId,
-          { ...editableValues, ...images },
-          identity,
-        );
-      }
+      await updateCustomer(customerId, { ...editableValues, ...images }, identity);
 
       if (statusChanged) {
         await changeCustomerStatus(customerId, values.status, identity);
       }
 
-      createdCustomer = false;
-      reservedCustomerId.current = null;
-      syncLegacyCustomer(customerId, edit ? 'updated' : 'created')
+      syncLegacyCustomer(customerId, 'updated')
         .catch((reason) => console.error('Legacy sync failed', reason));
       navigate(`/customers/${customerId}`);
     } catch (reason) {
       console.error('Customer save flow failed', {
         ...errorDiagnostics(reason),
-        flow: edit ? 'edit' : 'create',
+        flow: edit ? (localPending ? 'pending-edit' : 'edit') : 'create',
         images: imageDiagnostics(files, preparedFiles),
         stage,
       });
       let cleanupFailed = false;
 
       try {
-        if (!edit && createdCustomer) {
-          await rollbackCustomerCreate(customerId);
-        } else if (edit && uploadedEditImage) {
+        if (edit && !localPending && uploadedEditImage) {
           await abortCustomerUploads(customerId);
         }
       } catch (cleanupError) {
@@ -215,6 +321,7 @@ export default function CustomerFormPage() {
           <CustomerForm
             key={id || 'new'}
             initial={initial}
+            initialFiles={initialFiles}
             onSubmit={submit}
             busy={busy}
             admin={identity.claims.role === 'admin'}

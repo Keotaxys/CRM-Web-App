@@ -20,7 +20,7 @@ const statusOptions = CUSTOMER_STATUSES.map((value) => ({ value, label: value })
 const priorityOptions = PRIORITIES.map((value) => ({ value, label: value }));
 const branchOptions = BRANCHES.map((branch) => ({ value: branch.id, label: branch.label }));
 
-export default function CustomerForm({ initial = {}, onSubmit, busy = false, admin = false, locationProvider = globalThis.navigator?.geolocation }) {
+export default function CustomerForm({ initial = {}, initialFiles = {}, onSubmit, busy = false, admin = false, locationProvider = globalThis.navigator?.geolocation }) {
   const [values, setValues] = useState({
     name: '',
     phone: '',
@@ -33,7 +33,7 @@ export default function CustomerForm({ initial = {}, onSubmit, busy = false, adm
     ...initial,
     birthDateInput: birthDateToInput(initial.birthDate),
   });
-  const [customerPhoto, setCustomerPhoto] = useState(null); const [placePhoto, setPlacePhoto] = useState(null);
+  const [customerPhoto, setCustomerPhoto] = useState(initialFiles.customerPhoto ?? null); const [placePhoto, setPlacePhoto] = useState(initialFiles.placePhoto ?? null);
   const [locating, setLocating] = useState(false); const [locationStatus, setLocationStatus] = useState(null);
   const [birthDateError, setBirthDateError] = useState('');
   const field = (name) => ({ value: values[name] ?? '', onChange: (event) => setValues({ ...values, [name]: event.target.value }) });

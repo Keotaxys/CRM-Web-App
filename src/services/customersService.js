@@ -14,6 +14,30 @@ function actorFromIdentity(identity) {
   };
 }
 
+export function offlineCustomerValues(values, identity) {
+  const actor = actorFromIdentity(identity);
+  const branchId = actor.role === 'admin' ? values.branchId : actor.branchId;
+  return {
+    name: values.name ?? '',
+    phone: values.phone ?? '',
+    address: values.address ?? '',
+    status: values.status,
+    priority: values.priority,
+    branchId,
+    note: values.note ?? '',
+    gps: values.gps ?? '',
+    location: values.location ?? null,
+    birthDate: values.birthDate ?? null,
+  };
+}
+
+export function reserveCustomerSyncOperationId(cryptoImpl = globalThis.crypto) {
+  if (typeof cryptoImpl?.randomUUID !== 'function') {
+    throw new Error('Secure UUID generation is unavailable');
+  }
+  return cryptoImpl.randomUUID();
+}
+
 export function subscribeCustomers(identity, onData, onError, options = {}) {
   const actor = actorFromIdentity(identity);
   const scope = customerQueryScope(actor);
