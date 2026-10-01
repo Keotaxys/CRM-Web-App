@@ -2,6 +2,13 @@
 
 This runbook prepares a controlled deployment of the reviewed release content at commit `f942f75c71718c6a3c5c500b75ee48f226edf54d` to Firebase project `crm-web-app-97b91`. It is not deployment authorization.
 
+Feature releases created after that historical release must use their dedicated
+runbook and approved commit instead of reusing this document's old release
+identity. In particular, the offline Customer sync release is governed by
+`docs/deployment/offline-customer-sync-rollout.md`; its reviewed commit must be
+recorded at approval time and its Functions → phone-index → paired Firestore
+Rules/frontend sequence is binding.
+
 ## Approved release identity
 
 | Item | Required value |
@@ -372,7 +379,7 @@ The reviewed deployment contains 16 callables: `approveUser`, `updateUserAccess`
 
 ## 10. Capture, apply, verify, and restore Storage CORS
 
-Reviewed origins are exactly the two Firebase Hosting origins plus localhost ports 5173 and 4173. Methods are `GET`, `HEAD`, `POST`, `PUT`, `DELETE`; `DELETE` exists only because `Profile.jsx` performs owner-avatar cleanup with Web SDK `deleteObject()`. Customer/place deletions remain server-side. No wildcard exists.
+Reviewed origins are `https://crm.keotasystem.com`, the two Firebase Hosting origins, and localhost ports 5173 and 4173. Methods are `GET`, `HEAD`, `POST`, `PUT`, `DELETE`; `DELETE` exists only because `Profile.jsx` performs owner-avatar cleanup with Web SDK `deleteObject()`. Customer/place deletions remain server-side. No wildcard exists.
 
 **SAFE READ-ONLY**
 
@@ -696,7 +703,7 @@ Migration and Option C must precede Rules so canonical user/customer data and de
 firebase deploy --only storage --project crm-web-app-97b91
 ```
 
-Expected: Pending/Disabled/anonymous denied; approved same-branch managed images allowed; cross-branch denied; valid images at most 1,000,000 bytes; avatar owner write/delete; legacy paths remain compatibility-read-only temporarily.
+Expected: Pending/Disabled/anonymous denied; approved same-branch managed images allowed; cross-branch denied; valid images at most 5,000,000 bytes; avatar owner write/delete; legacy paths remain compatibility-read-only temporarily.
 
 Rollback:
 
