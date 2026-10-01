@@ -235,4 +235,30 @@ describe('managed image upload', () => {
       path: 'customers/c1/customer-photo',
     });
   });
+
+  it('adds non-PII sync metadata while preserving existing callers', async () => {
+    const prepared = file(100, 'image/webp', 'prepared.webp');
+    storageMocks.uploadBytesResumable.mockResolvedValue({
+      ref: { fullPath: 'customers/c1/place-photo' },
+    });
+
+    await imageService.uploadPreparedImage(
+      'customers/c1/place-photo',
+      prepared,
+      { customMetadata: {
+        operationId: 'operation-a', slot: 'placePhoto', clientSha256: 'a'.repeat(64),
+      } },
+    );
+
+    expect(storageMocks.uploadBytesResumable).toHaveBeenCalledWith(
+      { fullPath: 'customers/c1/place-photo' },
+      prepared,
+      {
+        contentType: 'image/webp',
+        customMetadata: {
+          operationId: 'operation-a', slot: 'placePhoto', clientSha256: 'a'.repeat(64),
+        },
+      },
+    );
+  });
 });

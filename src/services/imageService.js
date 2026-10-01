@@ -201,6 +201,7 @@ export function compressImage(file) {
 export async function uploadPreparedImage(
   path,
   preparedFile,
+  { customMetadata } = {},
 ) {
   const validation =
     validateImageFile(preparedFile);
@@ -223,6 +224,9 @@ export async function uploadPreparedImage(
       {
         contentType:
           preparedFile.type,
+        ...(customMetadata
+          ? { customMetadata }
+          : {}),
       },
     );
 
