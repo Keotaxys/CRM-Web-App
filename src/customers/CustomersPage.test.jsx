@@ -7,8 +7,15 @@ const serviceMocks = vi.hoisted(() => ({
   subscribeCustomers: vi.fn(),
   syncLegacyCustomer: vi.fn(),
 }));
+const offlineMocks = vi.hoisted(() => ({
+  getLocalCustomer: vi.fn(),
+  records: [],
+}));
 
 vi.mock('../components/Navbar', () => ({ default: () => null }));
+vi.mock('../components/CustomerCard', () => ({
+  default: ({ customer }) => <article data-testid={`customer-${customer.id}`}>{customer.name}|{customer.status}|{String(customer.localPending)}</article>,
+}));
 vi.mock('../auth/useAuth', () => ({
   useAuth: () => ({ user: { uid: 'u1' }, claims: { role: 'staff', branchId: '010' } }),
 }));
@@ -19,6 +26,7 @@ vi.mock('../services/customersService', () => ({
 vi.mock('../services/webhookService', () => ({
   syncLegacyCustomer: serviceMocks.syncLegacyCustomer,
 }));
+vi.mock('../offline/useOfflineSync', () => ({ useOfflineSync: () => offlineMocks }));
 
 import CustomersPage from './CustomersPage';
 
@@ -36,5 +44,27 @@ describe('CustomersPage feedback', () => {
     expect(feedback).toHaveTextContent('ບໍ່ສາມາດໂຫຼດລູກຄ້າໄດ້');
     expect(feedback).toHaveClass('error-banner');
     consoleError.mockRestore();
+  });
+
+  it('shows local customers immediately, de-duplicates remote ids, and filters local values', async () => {
+    serviceMocks.subscribeCustomers.mockImplementationOnce((_, onData) => {
+      onData([
+        { id: 'same', name: 'Remote Old', phone: '0201', status: 'ໃໝ່', priority: 'ທົ່ວໄປ' },
+        { id: 'remote', name: 'Remote Only', phone: '0202', status: 'ໃໝ່', priority: 'ທົ່ວໄປ' },
+      ]);
+      return vi.fn();
+    });
+    offlineMocks.records = [
+      { customerId: 'same', status: 'pending', values: { name: 'Local Edited', phone: '0201', status: 'ຕິດຕາມຕໍ່', priority: 'VIP' } },
+      { customerId: 'local', status: 'pending', values: { name: 'Offline New', phone: '0203', status: 'ໃໝ່', priority: 'ທົ່ວໄປ' } },
+    ];
+    offlineMocks.getLocalCustomer.mockImplementation(async (id) => ({ record: offlineMocks.records.find((item) => item.customerId === id), images: {} }));
+
+    render(<MemoryRouter><CustomersPage /></MemoryRouter>);
+
+    expect(await screen.findByTestId('customer-same')).toHaveTextContent('Local Edited|ຕິດຕາມຕໍ່|true');
+    expect(screen.getAllByTestId('customer-same')).toHaveLength(1);
+    expect(screen.getByTestId('customer-local')).toHaveTextContent('Offline New');
+    expect(screen.getByTestId('customer-remote')).toHaveTextContent('Remote Only');
   });
 });

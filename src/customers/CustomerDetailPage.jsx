@@ -14,10 +14,13 @@ import Button from '../components/ui/Button';
 import CustomSelect from '../components/ui/CustomSelect';
 import StatusBadge from '../components/ui/StatusBadge';
 import { BRANCHES, branchName } from '../branches/branches';
+import { useOfflineSync } from '../offline/useOfflineSync';
+import LocalBlobImage from '../offline/LocalBlobImage';
+import { offlineStatusLabel } from '../offline/offlinePresentation';
 
 const transferBranchOptions = (branchId) => BRANCHES.filter((branch) => branch.id !== branchId).map((branch) => ({ value: branch.id, label: branch.label }));
 
-export default function CustomerDetailPage() {
+function RemoteCustomerDetailPage() {
   const { id } = useParams(); const navigate = useNavigate(); const identity = useAuth(); const [customer, setCustomer] = useState(null); const [activities, setActivities] = useState([]); const [error, setError] = useState(''); const [actionError, setActionError] = useState(''); const [targetBranch, setTargetBranch] = useState('');
   const actor = { uid: identity.user.uid, role: identity.claims.role, branchId: identity.claims.branchId, accountStatus: identity.claims.accountStatus };
   useEffect(() => { getCustomer(id).then((item) => item ? setCustomer(item) : setError('ບໍ່ພົບລູກຄ້າ')).catch(() => setError('ບໍ່ສາມາດໂຫຼດລູກຄ້າ')); }, [id]);
@@ -40,4 +43,48 @@ export default function CustomerDetailPage() {
     </section>
     <section className="panel"><div className="section-heading"><h2>ກິດຈະກຳ & ປະຫວັດນັດພົບ</h2><span>{activities.length}</span></div>{activities.length ? <div className="activity-list compact">{activities.map((activity) => <Link to={`/activities/${activity.id}`} key={activity.id} className="activity-row"><div><strong>{activity.title}</strong><p>{activityTypeLabel(activity.type)} · {formatDateTime(activity.startAt)}</p></div><StatusBadge kind="activity" value={activity.status} label={activityStatusLabel(activity.status)}/></Link>)}</div> : <p className="muted py-6 text-center">ຍັງບໍ່ມີກິດຈະກຳ</p>}</section>
   </main></>;
+}
+
+function LocalCustomerDetail({ pending }) {
+  const { id } = useParams();
+  const customer = { id, ...pending.record.values };
+  const imageFallback = <div className="image-placeholder">ບໍ່ມີຮູບ</div>;
+  const editable = pending.record.checkpoint === 'local_saved';
+  return <>
+    <Navbar title={customer.name} showBack/>
+    <main className="page-content narrow space-y-4">
+      <div className="offline-customer-notice" role="status">
+        <h2>{customer.name}</h2>
+        <strong>{offlineStatusLabel(pending.record.status)}</strong>
+        <span>ຂໍ້ມູນນີ້ຢູ່ໃນອຸປະກອນ ແລະຈະ Sync ເມື່ອມີອິນເຕີເນັດ</span>
+      </div>
+      <section className="panel customer-profile">
+        <div className="detail-photos">
+          <div><LocalBlobImage blob={pending.images?.customerPhoto} alt="Customer" fallback={imageFallback}/><span>ຮູບລູກຄ້າ</span></div>
+          <div><LocalBlobImage blob={pending.images?.placePhoto} alt="Place" fallback={imageFallback}/><span>ຮູບຮ້ານ</span></div>
+        </div>
+        <div className="detail-list"><p><span>ເບີໂທ</span><strong>{customer.phone}</strong></p><p><span>ທີ່ຢູ່</span><strong>{customer.address || '—'}</strong></p><p><span>ວັນເກີດ</span><strong>{customer.birthDate || '—'}</strong></p><p><span>ສະຖານະ</span><strong>{customer.status}</strong></p><p><span>ຄວາມສຳຄັນ</span><strong>{customer.priority}</strong></p><p><span>ໝາຍເຫດ</span><strong>{customer.note || '—'}</strong></p></div>
+        <ContactActions customer={customer} size="large" showLabels className="mt-4" />
+        {editable && <div className="flex flex-wrap gap-2 mt-4"><Link className="btn-primary" to={`/customers/${id}/edit`}>ແກ້ໄຂ</Link></div>}
+      </section>
+    </main>
+  </>;
+}
+
+export default function CustomerDetailPage() {
+  const { id } = useParams();
+  const { getLocalCustomer } = useOfflineSync();
+  const [localState, setLocalState] = useState({ loading: true, pending: null });
+
+  useEffect(() => {
+    let active = true;
+    getLocalCustomer(id)
+      .then((pending) => { if (active) setLocalState({ loading: false, pending }); })
+      .catch(() => { if (active) setLocalState({ loading: false, pending: null }); });
+    return () => { active = false; };
+  }, [getLocalCustomer, id]);
+
+  if (localState.loading) return <div className="page-state">ກຳລັງໂຫຼດ...</div>;
+  if (localState.pending) return <LocalCustomerDetail pending={localState.pending}/>;
+  return <RemoteCustomerDetailPage/>;
 }

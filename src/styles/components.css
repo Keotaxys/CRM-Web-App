@@ -36,6 +36,36 @@
   transform: scale(.98);
 }
 
+.offline-sync-header-link {
+  position: relative;
+  display: inline-flex;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 8px;
+  border: 1px solid var(--teal-100);
+  border-radius: var(--radius-md);
+  color: var(--teal-700);
+  background: var(--teal-50);
+  font-size: 11px;
+  font-weight: 900;
+  text-decoration: none;
+}
+
+.offline-sync-header-link .material-symbols-outlined {
+  font-size: 20px;
+}
+
+.offline-sync-header-link .is-syncing {
+  animation: offline-sync-spin 1s linear infinite;
+}
+
+@keyframes offline-sync-spin {
+  to { transform: rotate(360deg); }
+}
+
 .ui-button--sm {
   min-height: var(--touch-target);
   padding: 8px 12px;

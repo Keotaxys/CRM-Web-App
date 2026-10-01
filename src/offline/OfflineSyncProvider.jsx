@@ -142,6 +142,27 @@ export default function OfflineSyncProvider({ children, dependencies = defaultDe
     await refreshRecords();
   }, [dependencies, refreshRecords, uid]);
 
+  const overrideSameBranchDuplicate = useCallback(async (customerId, existingCustomerId) => {
+    if (!uid) throw new Error('Authentication is required');
+    await dependencies.updatePendingCustomer(uid, customerId, (record) => {
+      if (record.status !== 'needs_review'
+        || record.lastErrorCode !== 'duplicate-same-branch'
+        || record.reviewExistingCustomerId !== existingCustomerId
+        || record.checkpoint !== 'local_saved') {
+        throw new Error('Same-branch duplicate override is not available');
+      }
+      return {
+        ...record,
+        sameBranchDuplicateOverride: existingCustomerId,
+        status: 'pending',
+        lastErrorCode: null,
+        reviewExistingCustomerId: null,
+      };
+    });
+    await refreshRecords();
+    return syncNow();
+  }, [dependencies, refreshRecords, syncNow, uid]);
+
   const requestLogout = useCallback(async () => {
     if (!uid) return auth.performLogout();
     const current = await refreshRecords();
@@ -167,10 +188,12 @@ export default function OfflineSyncProvider({ children, dependencies = defaultDe
     saveLocalCustomer,
     editLocalCustomer,
     discardLocalCustomer,
+    overrideSameBranchDuplicate,
     requestLogout,
   }), [
     counts, discardLocalCustomer, editLocalCustomer, getLocalCustomer,
     lastSuccessfulSyncAt, online, records, requestLogout, saveLocalCustomer, syncNow, syncing,
+    overrideSameBranchDuplicate,
   ]);
   const guardedAuth = useMemo(
     () => ({ ...auth, logout: requestLogout }),

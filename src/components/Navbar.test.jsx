@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   birthdayCount: 0,
   giftCount: 0,
   logout: vi.fn(),
+  offlineTotal: 0,
 }));
 
 vi.mock('../auth/useAuth', () => ({
@@ -26,11 +27,22 @@ vi.mock('../birthdays/useBirthdayReminders', () => ({
 vi.mock('../gifts/useGiftLowStock', () => ({
   useGiftLowStock: () => ({ count: mocks.giftCount, items: [], loading: false, error: '' }),
 }));
+vi.mock('../offline/useOfflineSync', () => ({
+  useOfflineSync: () => ({ counts: { total: mocks.offlineTotal }, syncing: false }),
+}));
 
 describe('Navbar notifications', () => {
   beforeEach(() => {
     mocks.birthdayCount = 0;
     mocks.giftCount = 0;
+    mocks.offlineTotal = 0;
+  });
+
+  it('links queued offline work from the header with a Lao count', () => {
+    mocks.offlineTotal = 3;
+    render(<MemoryRouter><Navbar title="ລູກຄ້າ"/></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'ລໍຖ້າ Sync 3 ລາຍການ' }))
+      .toHaveAttribute('href', '/offline-sync');
   });
 
   it('links the bell to the notification center without a zero badge', () => {

@@ -7,6 +7,7 @@ vi.mock('react-router-dom', () => ({
 }));
 vi.mock('./BottomNav', () => ({ default: () => <nav data-testid="bottom-nav" /> }));
 vi.mock('./QuickCreate', () => ({ default: () => <button data-testid="quick-create">Create</button> }));
+vi.mock('../offline/ConnectivityBanner', () => ({ default: () => <div data-testid="connectivity-banner" /> }));
 
 describe('AppShell', () => {
   it('keeps routed content and global controls inside the mobile shell composition', () => {
@@ -16,6 +17,7 @@ describe('AppShell', () => {
     expect(screen.getByTestId('route-content').parentElement).toHaveClass('app-shell__content');
     expect(screen.getByTestId('quick-create')).toBeInTheDocument();
     expect(screen.getByTestId('bottom-nav')).toBeInTheDocument();
+    expect(screen.getByTestId('connectivity-banner')).toBeInTheDocument();
   });
 
   it('locks document scrolling only while the protected application shell is mounted', () => {

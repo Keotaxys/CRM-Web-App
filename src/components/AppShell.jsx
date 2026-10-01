@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import BottomNav from './BottomNav';
 import QuickCreate from './QuickCreate';
+import ConnectivityBanner from '../offline/ConnectivityBanner';
 
 export default function AppShell() {
   useEffect(() => {
@@ -15,5 +16,5 @@ export default function AppShell() {
     };
   }, []);
 
-  return <div className="app-shell app-shell--mobile-nav"><div className="app-shell__content"><Outlet/></div><QuickCreate/><BottomNav/></div>;
+  return <div className="app-shell app-shell--mobile-nav"><div className="app-shell__content"><ConnectivityBanner/><Outlet/></div><QuickCreate/><BottomNav/></div>;
 }

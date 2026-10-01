@@ -11,6 +11,7 @@ const serviceMocks = vi.hoisted(() => ({
   trashCustomer: vi.fn(),
 }));
 const identity = vi.hoisted(() => ({ user: { uid: 'u1' }, claims: { role: 'admin', branchId: '010', accountStatus: 'approved' } }));
+const offlineMocks = vi.hoisted(() => ({ getLocalCustomer: vi.fn().mockResolvedValue(null) }));
 
 vi.mock('../components/Navbar', () => ({ default: () => null }));
 vi.mock('../components/ManagedImage', () => ({ default: () => <div /> }));
@@ -18,10 +19,28 @@ vi.mock('../services/customersService', () => ({ archiveCustomer: serviceMocks.a
 vi.mock('../services/activitiesService', () => ({ subscribeActivities: serviceMocks.subscribeActivities }));
 vi.mock('../services/adminService', () => ({ transferCustomer: serviceMocks.transferCustomer, trashCustomer: serviceMocks.trashCustomer }));
 vi.mock('../auth/useAuth', () => ({ useAuth: () => identity }));
+vi.mock('../offline/useOfflineSync', () => ({ useOfflineSync: () => offlineMocks }));
 
 import CustomerDetailPage from './CustomerDetailPage';
 
 describe('CustomerDetailPage transfer', () => {
+  it('shows a pending local customer without remote lifecycle actions', async () => {
+    offlineMocks.getLocalCustomer.mockResolvedValueOnce({
+      record: {
+        customerId: 'local-1', status: 'pending', checkpoint: 'local_saved',
+        values: { name: 'Offline Customer', phone: '0207777', status: 'ໃໝ່', priority: 'ທົ່ວໄປ', branchId: '010' },
+      },
+      images: {},
+    });
+    render(<MemoryRouter initialEntries={['/customers/local-1']}><Routes><Route path="/customers/:id" element={<CustomerDetailPage />} /></Routes></MemoryRouter>);
+
+    expect(await screen.findByText('ລໍຖ້າ Sync')).toBeInTheDocument();
+    expect(screen.getByText('Offline Customer')).toBeInTheDocument();
+    expect(serviceMocks.getCustomer).not.toHaveBeenCalledWith('local-1');
+    expect(screen.queryByRole('button', { name: 'ເກັບເຂົ້າຄັງ' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'ຍ້າຍໄປຖັງຂີ້ເຫຍື້ອ' })).not.toBeInTheDocument();
+  });
+
   it('transfers to the selected branch and resets the transfer selector', async () => {
     const user = userEvent.setup();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);

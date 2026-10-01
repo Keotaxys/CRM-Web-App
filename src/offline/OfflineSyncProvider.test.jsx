@@ -35,7 +35,13 @@ function dependencies(initialRecords = []) {
       records = [...records.filter(({ customerId }) => customerId !== value.customerId), value];
       subscriber?.({ type: 'saved' });
     }),
-    updatePendingCustomer: vi.fn(),
+    updatePendingCustomer: vi.fn(async (uid, customerId, updater) => {
+      const current = records.find((value) => value.ownerUid === uid && value.customerId === customerId);
+      const updated = updater(current);
+      records = [...records.filter((value) => value.customerId !== customerId), updated];
+      subscriber?.({ type: 'updated' });
+      return updated;
+    }),
     discardPendingCustomer: vi.fn(async (_uid, customerId) => {
       records = records.filter((value) => value.customerId !== customerId);
       subscriber?.({ type: 'discarded' });
@@ -56,6 +62,7 @@ function Probe() {
     <span data-testid="pending-count">{offline.counts.pending}</span>
     <span data-testid="online">{String(offline.online)}</span>
     <button type="button" onClick={offline.syncNow}>manual sync</button>
+    <button type="button" onClick={() => offline.overrideSameBranchDuplicate('customer-a', 'existing-own')}>override duplicate</button>
     <button type="button" onClick={auth.logout}>guarded logout</button>
   </div>;
 }
@@ -169,6 +176,29 @@ describe('OfflineSyncProvider lifecycle', () => {
     await waitFor(() => expect(deps.runPendingCustomerSync).toHaveBeenCalled());
     expect(screen.getByTestId('records')).toHaveTextContent('customer-a');
     expect(screen.getByTestId('pending-count')).toHaveTextContent('1');
+  });
+
+  it('allows only an exact same-branch duplicate override and immediately retries sync', async () => {
+    const pending = {
+      ...record(),
+      status: 'needs_review',
+      checkpoint: 'local_saved',
+      lastErrorCode: 'duplicate-same-branch',
+      reviewExistingCustomerId: 'existing-own',
+    };
+    const deps = dependencies([pending]);
+    renderProvider({ deps });
+    await waitFor(() => expect(deps.runPendingCustomerSync).toHaveBeenCalledOnce());
+
+    fireEvent.click(screen.getByRole('button', { name: 'override duplicate' }));
+
+    await waitFor(() => expect(deps.updatePendingCustomer).toHaveBeenCalledOnce());
+    const updated = await deps.listPendingCustomers('user-a');
+    expect(updated[0]).toMatchObject({
+      status: 'pending', sameBranchDuplicateOverride: 'existing-own',
+      lastErrorCode: null, reviewExistingCustomerId: null,
+    });
+    await waitFor(() => expect(deps.runPendingCustomerSync).toHaveBeenCalledTimes(2));
   });
 });
 

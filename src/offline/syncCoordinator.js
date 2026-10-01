@@ -110,7 +110,11 @@ export async function syncPendingCustomer({
       const result = await api.prepareCustomerSync(prepareRequest(record));
       if (result?.status === 'needs_review') {
         await transition(repository, ownerUid, customerId, {
-          status: 'needs_review', lastErrorCode: result.reason,
+          status: 'needs_review',
+          lastErrorCode: result.reason,
+          reviewExistingCustomerId: result.reason === 'duplicate-same-branch'
+            ? result.existingCustomerId
+            : null,
         }, now);
         return { status: 'needs_review', customerId, reason: result.reason };
       }
@@ -125,6 +129,7 @@ export async function syncPendingCustomer({
       } else {
         record = await transition(repository, ownerUid, customerId, {
           status: 'syncing', checkpoint: 'preflight_complete', lastErrorCode: null,
+          reviewExistingCustomerId: null,
         }, now);
       }
     }

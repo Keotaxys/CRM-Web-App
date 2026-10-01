@@ -139,6 +139,26 @@ describe('single pending Customer sync', () => {
     }
   });
 
+  it('retains only the same-branch existing customer id needed for an explicit override', async () => {
+    const repository = fakeRepository([{ record: record(), images: {} }]);
+    const remote = api({ prepareCustomerSync: vi.fn(async () => ({
+      status: 'needs_review',
+      reason: 'duplicate-same-branch',
+      existingCustomerId: 'existing-own',
+    })) });
+
+    await expect(syncPendingCustomer({
+      ownerUid: 'user-a', customerId: 'customer-a', repository, api: remote,
+      upload: vi.fn(), now: baseTime + 1,
+    })).resolves.toMatchObject({ status: 'needs_review', reason: 'duplicate-same-branch' });
+
+    expect(repository.entries.get('customer-a').record).toMatchObject({
+      status: 'needs_review',
+      lastErrorCode: 'duplicate-same-branch',
+      reviewExistingCustomerId: 'existing-own',
+    });
+  });
+
   it('resumes after the first uploaded image without uploading it twice', async () => {
     const customerPhoto = image('customerPhoto');
     const placePhoto = image('placePhoto');
