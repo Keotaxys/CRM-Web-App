@@ -34,6 +34,8 @@ beforeEach(async () => { await env.clearFirestore(); await env.withSecurityRules
   await setDoc(doc(context.firestore(), 'dailySales/2026-09-11_staff-a'), { dateKey: '2026-09-11', staffUid: 'staff-a', branchId: '010', items: [], totalQuantity: 0 });
   await setDoc(doc(context.firestore(), 'dailySales/2026-09-11_staff-b'), { dateKey: '2026-09-11', staffUid: 'staff-b', branchId: '019', items: [], totalQuantity: 0 });
   await setDoc(doc(context.firestore(), 'dailySales/2026-09-11_staff-a/revisions/change-1'), { changedBy: 'manager-a', changedAt: new Date() });
+  await setDoc(doc(context.firestore(), 'customerPhoneKeys/02055551234'), { customerIds: ['a'] });
+  await setDoc(doc(context.firestore(), 'customerSyncOperations/op-a'), { customerId: 'a', ownerUid: 'staff-a', status: 'prepared' });
 }); });
 afterAll(async () => env?.cleanup());
 
@@ -304,17 +306,23 @@ describe('Firestore claim and branch matrix', () => {
     await assertFails(updateDoc(doc(actor('manager-a', 'branch_manager', '010'), 'customers/a'), { recordState: 'trashed', deletedBy: 'manager-a', deletedAt: new Date(), purgeAfter: new Date(Date.now() + 30 * 86_400_000) }));
     await assertFails(updateDoc(doc(actor('admin', 'admin', null), 'customers/a'), { branchId: '019', updatedBy: 'admin', updatedAt: serverTimestamp() }));
   });
-  it('requires canonical customer creation schema and server-owned audit fields', async () => {
-    await assertSucceeds(setDoc(doc(actor('staff-a', 'staff', '010'), 'customers/new-a'), customerCreate('staff-a')));
-    await assertSucceeds(setDoc(doc(actor('staff-a', 'staff', '010'), 'customers/with-birth-date'), { ...customerCreate('staff-a'), birthDate: '15-09-1990' }));
-    const withoutBirthDate = customerCreate('staff-a');
-    delete withoutBirthDate.birthDate;
-    await assertSucceeds(setDoc(doc(actor('staff-a', 'staff', '010'), 'customers/legacy-client'), withoutBirthDate));
-    await assertFails(setDoc(doc(actor('staff-a', 'staff', '010'), 'customers/forged'), { ...customerCreate('staff-a'), createdBy: 'someone-else' }));
-    await assertFails(setDoc(doc(actor('admin', 'admin', null), 'customers/unknown-branch'), customerCreate('admin', '999')));
-    await assertFails(setDoc(doc(actor('admin', 'admin', null), 'customers/extra-field'), { ...customerCreate('admin'), isAdmin: true }));
-    await assertFails(setDoc(doc(actor('staff-a', 'staff', '010'), 'customers/bad-image-path'), { ...customerCreate('staff-a'), imageStoragePath: 'customers/a/customer-photo' }));
-    await assertFails(setDoc(doc(actor('staff-a', 'staff', '010'), 'customers/forged-greeting'), { ...customerCreate('staff-a'), birthdayGreeting: { occurrenceYear: 2026 } }));
+  it('keeps all Customer creation server-only while preserving client updates', async () => {
+    const attempts = [
+      [env.unauthenticatedContext().firestore(), 'anonymous', 'anonymous'],
+      [actor('pending', 'staff', '010', 'pending'), 'pending', 'pending'],
+      [actor('disabled', 'staff', '010', 'disabled'), 'disabled', 'disabled'],
+      [actor('staff-a', 'staff', '010'), 'staff-a', 'staff-a'],
+      [actor('manager-a', 'branch_manager', '010'), 'manager-a', 'manager-a'],
+      [actor('admin', 'admin', null), 'admin', 'admin'],
+    ];
+    for (const [db, suffix, uid] of attempts) {
+      await assertFails(setDoc(doc(db, `customers/direct-${suffix}`), customerCreate(uid)));
+    }
+    await assertSucceeds(updateDoc(doc(actor('staff-a', 'staff', '010'), 'customers/a'), {
+      note: 'Existing Customer update remains allowed',
+      updatedBy: 'staff-a',
+      updatedAt: serverTimestamp(),
+    }));
   });
   it('allows own-branch birth-date edits while rejecting malformed, cross-branch, and greeting writes', async () => {
     await assertSucceeds(updateDoc(doc(actor('staff-a', 'staff', '010'), 'customers/a'), { birthDate: '15-09-1990', updatedBy: 'staff-a', updatedAt: serverTimestamp() }));
@@ -329,6 +337,33 @@ describe('Firestore claim and branch matrix', () => {
     await assertSucceeds(getDoc(doc(actor('staff-a', 'staff', '010'), 'activities/a')));
     await assertFails(getDoc(doc(actor('staff-b', 'staff', '019'), 'activities/a')));
     await assertFails(updateDoc(doc(actor('staff-a', 'staff', '010'), 'activities/a'), { status: 'completed' }));
+  });
+});
+
+describe('Firestore offline-sync server-only collections', () => {
+  const actors = () => [
+    env.unauthenticatedContext().firestore(),
+    actor('pending', 'staff', '010', 'pending'),
+    actor('disabled', 'staff', '010', 'disabled'),
+    actor('staff-a', 'staff', '010'),
+    actor('staff-b', 'staff', '019'),
+    actor('manager-a', 'branch_manager', '010'),
+    actor('manager-b', 'branch_manager', '019'),
+    actor('admin', 'admin', null),
+  ];
+
+  it.each([
+    ['customerPhoneKeys', '02055551234'],
+    ['customerSyncOperations', 'op-a'],
+  ])('denies every client actor direct access to %s', async (collectionName, documentId) => {
+    for (const db of actors()) {
+      const target = doc(db, collectionName, documentId);
+      await assertFails(getDoc(target));
+      await assertFails(getDocs(collection(db, collectionName)));
+      await assertFails(setDoc(doc(db, collectionName, 'client-create'), { forged: true }));
+      await assertFails(updateDoc(target, { forged: true }));
+      await assertFails(deleteDoc(target));
+    }
   });
 });
 
