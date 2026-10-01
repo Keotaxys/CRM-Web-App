@@ -8,6 +8,7 @@ import GlassCard from '../components/ui/GlassCard';
 import ModalSheet from '../components/ui/ModalSheet';
 import Textarea from '../components/ui/Textarea';
 import { getCustomerSyncReviewQueue, resolveCustomerSyncConflict } from './customerSyncApi';
+import { canMutatePendingCustomer } from './offlineModel';
 import { offlineCheckpointLabel, offlineStatusLabel } from './offlinePresentation';
 import { useOfflineSync } from './useOfflineSync';
 
@@ -84,7 +85,7 @@ export default function OfflineSyncPage() {
               <Link className="ui-button ui-button--neutral ui-button--sm" to={`/customers/${record.reviewExistingCustomerId}`}>ເປີດລູກຄ້າທີ່ມີແລ້ວ</Link>
               <Button size="sm" onClick={() => overrideSameBranchDuplicate(record.customerId, record.reviewExistingCustomerId)}>ສ້າງເປັນລູກຄ້າໃໝ່</Button>
             </div>}
-            {!crossBranch && <Button variant="danger" size="sm" onClick={() => setDiscardId(record.customerId)}>ລຶບຂໍ້ມູນໃນອຸປະກອນ</Button>}
+            {canMutatePendingCustomer(record) && <Button variant="danger" size="sm" onClick={() => setDiscardId(record.customerId)}>ລຶບຂໍ້ມູນໃນອຸປະກອນ</Button>}
           </GlassCard>;
         })}
         {records.length === 0 && <div className="page-state">ບໍ່ມີລາຍການລໍຖ້າ Sync</div>}

@@ -17,6 +17,7 @@ import { BRANCHES, branchName } from '../branches/branches';
 import { useOfflineSync } from '../offline/useOfflineSync';
 import LocalBlobImage from '../offline/LocalBlobImage';
 import { offlineStatusLabel } from '../offline/offlinePresentation';
+import { canMutatePendingCustomer } from '../offline/offlineModel';
 
 const transferBranchOptions = (branchId) => BRANCHES.filter((branch) => branch.id !== branchId).map((branch) => ({ value: branch.id, label: branch.label }));
 
@@ -49,7 +50,7 @@ function LocalCustomerDetail({ pending }) {
   const { id } = useParams();
   const customer = { id, ...pending.record.values };
   const imageFallback = <div className="image-placeholder">ບໍ່ມີຮູບ</div>;
-  const editable = pending.record.checkpoint === 'local_saved';
+  const editable = canMutatePendingCustomer(pending.record);
   return <>
     <Navbar title={customer.name} showBack/>
     <main className="page-content narrow space-y-4">

@@ -18,6 +18,7 @@ export const OFFLINE_SYNC_CHECKPOINTS = Object.freeze([
   'place_photo_verified',
   'finalized',
   'read_back_verified',
+  'legacy_notified',
   'local_cleanup_complete',
 ]);
 
@@ -163,6 +164,12 @@ export function createPendingCustomerRecord(input = {}) {
   };
 }
 
+export function canMutatePendingCustomer(record) {
+  return record?.status === 'pending'
+    && record?.checkpoint === 'local_saved'
+    && (record?.attemptCount ?? 0) === 0;
+}
+
 export function withPendingCustomerEdit(record, {
   values,
   imageRefs,
@@ -171,6 +178,9 @@ export function withPendingCustomerEdit(record, {
 } = {}) {
   if (record?.checkpoint !== 'local_saved') {
     throw new Error('Pending customer edits require the local_saved checkpoint');
+  }
+  if (!canMutatePendingCustomer(record)) {
+    throw new Error('Pending customer edits are blocked after a synchronization attempt');
   }
   requireTimestamp(now, 'now');
   if (!values || typeof values !== 'object' || Array.isArray(values)) {

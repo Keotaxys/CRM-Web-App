@@ -5,6 +5,7 @@ import Navbar from '../components/Navbar';
 import { useOfflineSync } from '../offline/useOfflineSync';
 import {
   canonicalizeCustomerSyncPayload,
+  canMutatePendingCustomer,
   createPendingCustomerRecord,
   digestCanonicalPayload,
   withPendingCustomerEdit,
@@ -215,7 +216,7 @@ export default function CustomerFormPage() {
 
     try {
       if (!edit || localPending) {
-        if (localPending && localPending.record.checkpoint !== 'local_saved') {
+        if (localPending && !canMutatePendingCustomer(localPending.record)) {
           stage = 'local-edit-blocked';
           throw new Error('Pending customer edit is locked after synchronization starts');
         }

@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
   doc: vi.fn(),
   httpsCallable: vi.fn(),
   serverTimestamp: vi.fn(),
-  setDoc: vi.fn(),
   updateDoc: vi.fn(),
 }));
 
@@ -17,7 +16,6 @@ vi.mock('firebase/firestore', () => ({
   onSnapshot: vi.fn(),
   query: vi.fn(),
   serverTimestamp: mocks.serverTimestamp,
-  setDoc: mocks.setDoc,
   updateDoc: mocks.updateDoc,
   where: vi.fn(),
 }));
@@ -34,12 +32,12 @@ vi.mock('../firebase/config', () => ({
 import {
   acknowledgeBirthdayGreeting,
   changeCustomerStatus,
-  createCustomer,
   offlineCustomerValues,
   reserveCustomerId,
   reserveCustomerSyncOperationId,
   rollbackCustomerCreate,
 } from './customersService';
+import * as customersService from './customersService';
 
 const identity = {
   user: { uid: 'u1' },
@@ -60,13 +58,15 @@ describe('customersService create lifecycle', () => {
         : { id: args[2], path: `customers/${args[2]}` }
     ));
     mocks.serverTimestamp.mockReturnValue('NOW');
-    mocks.setDoc.mockResolvedValue(undefined);
   });
 
   it('reserves a stable customer id without writing a Firestore document', () => {
     expect(reserveCustomerId()).toBe('reserved-customer');
     expect(mocks.collection).toHaveBeenCalledWith({}, 'customers');
-    expect(mocks.setDoc).not.toHaveBeenCalled();
+  });
+
+  it('does not expose a direct Firestore Customer-create bypass', () => {
+    expect(customersService).not.toHaveProperty('createCustomer');
   });
 
   it('creates a secure operation id without writing customer data', () => {
@@ -75,7 +75,6 @@ describe('customersService create lifecycle', () => {
     expect(reserveCustomerSyncOperationId(cryptoImpl))
       .toBe('11111111-1111-4111-8111-111111111111');
     expect(cryptoImpl.randomUUID).toHaveBeenCalledOnce();
-    expect(mocks.setDoc).not.toHaveBeenCalled();
   });
 
   it('fails closed when secure operation id generation is unavailable', () => {
@@ -103,25 +102,6 @@ describe('customersService create lifecycle', () => {
     expect(offlineCustomerValues({
       name: 'Customer', phone: '020', status: 'ໃໝ່', priority: 'ທົ່ວໄປ', branchId: '020',
     }, adminIdentity).branchId).toBe('020');
-  });
-
-  it('creates the customer at the reserved id after preprocessing completes', async () => {
-    const id = await createCustomer(
-      { name: 'Customer', phone: '020', status: 'ໃໝ່' },
-      identity,
-      'reserved-customer',
-    );
-
-    expect(mocks.doc).toHaveBeenCalledWith({}, 'customers', 'reserved-customer');
-    expect(mocks.setDoc).toHaveBeenCalledWith(
-      { id: 'reserved-customer', path: 'customers/reserved-customer' },
-      expect.objectContaining({
-        name: 'Customer',
-        createdBy: 'u1',
-        branchId: '010',
-      }),
-    );
-    expect(id).toBe('reserved-customer');
   });
 
   it('calls the trusted rollback endpoint for a failed new-customer flow', async () => {

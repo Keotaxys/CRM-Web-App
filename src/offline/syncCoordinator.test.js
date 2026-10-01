@@ -98,9 +98,11 @@ describe('single pending Customer sync', () => {
     }]);
     const remote = api();
     const upload = vi.fn(async (path) => ({ path }));
+    const notifyLegacy = vi.fn(async () => ({ ok: true }));
 
     const result = await syncPendingCustomer({
-      ownerUid: 'user-a', customerId: 'customer-a', repository, api: remote, upload, now: baseTime + 1,
+      ownerUid: 'user-a', customerId: 'customer-a', repository, api: remote, upload,
+      notifyLegacy, now: baseTime + 1,
     });
 
     expect(result).toEqual({ status: 'complete', customerId: 'customer-a' });
@@ -117,8 +119,24 @@ describe('single pending Customer sync', () => {
     expect(upload).toHaveBeenCalledTimes(count);
     expect(repository.transitions.map(({ checkpoint }) => checkpoint)).toEqual(expect.arrayContaining([
       'preflight_complete', 'server_prepared', 'customer_photo_verified',
-      'place_photo_verified', 'finalized', 'read_back_verified', 'local_cleanup_complete',
+      'place_photo_verified', 'finalized', 'read_back_verified', 'legacy_notified',
+      'local_cleanup_complete',
     ]));
+    expect(notifyLegacy).toHaveBeenCalledOnce();
+    expect(notifyLegacy).toHaveBeenCalledWith('customer-a', 'created');
+    expect(repository.discardPendingCustomer).toHaveBeenCalledWith('user-a', 'customer-a');
+  });
+
+  it('keeps a verified Customer complete when the non-critical legacy webhook fails', async () => {
+    const repository = fakeRepository([{ record: record(), images: {} }]);
+    const notifyLegacy = vi.fn(async () => { throw new Error('stub unavailable'); });
+
+    await expect(syncPendingCustomer({
+      ownerUid: 'user-a', customerId: 'customer-a', repository, api: api(),
+      upload: vi.fn(), notifyLegacy, now: baseTime + 1,
+    })).resolves.toEqual({ status: 'complete', customerId: 'customer-a' });
+
+    expect(notifyLegacy).toHaveBeenCalledWith('customer-a', 'created');
     expect(repository.discardPendingCustomer).toHaveBeenCalledWith('user-a', 'customer-a');
   });
 

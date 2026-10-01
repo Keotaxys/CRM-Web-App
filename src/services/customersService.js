@@ -1,8 +1,8 @@
-﻿import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+﻿import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db } from '../firebase/config';
 import { functions } from '../firebase/config';
-import { customerCreatePayload, customerUpdatePayload, normalizeCustomer } from '../customers/customerModel';
+import { customerUpdatePayload, normalizeCustomer } from '../customers/customerModel';
 import { customerQueryScope } from './queryScope';
 
 function actorFromIdentity(identity) {
@@ -59,14 +59,6 @@ export async function getCustomer(id) {
 
 export function reserveCustomerId() {
   return doc(collection(db, 'customers')).id;
-}
-
-export async function createCustomer(values, identity, id = reserveCustomerId()) {
-  const actor = actorFromIdentity(identity);
-  if (actor.role === 'admin') actor.branchId = values.branchId;
-  const customerRef = doc(db, 'customers', id);
-  await setDoc(customerRef, customerCreatePayload(values, actor, serverTimestamp()));
-  return customerRef.id;
 }
 
 export function updateCustomer(id, values, identity) {

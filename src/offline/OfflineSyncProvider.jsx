@@ -5,15 +5,18 @@ import Button from '../components/ui/Button';
 import ModalSheet from '../components/ui/ModalSheet';
 import { AuthContext } from '../context/AuthContextObject';
 import { uploadPreparedImage } from '../services/imageService';
+import { syncLegacyCustomer } from '../services/webhookService';
 import * as api from './customerSyncApi';
 import * as repository from './offlineDb';
 import { OfflineSyncContext } from './OfflineSyncContext';
+import { canMutatePendingCustomer } from './offlineModel';
 import { runPendingCustomerSync } from './syncCoordinator';
 
 const defaultDependencies = {
   ...repository,
   api,
   uploadPreparedImage,
+  syncLegacyCustomer,
   runPendingCustomerSync,
   now: () => Date.now(),
 };
@@ -40,6 +43,7 @@ export default function OfflineSyncProvider({ children, dependencies = defaultDe
   const [records, setRecords] = useState([]);
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
+  const rerunRequestedRef = useRef(false);
   const [lastSuccessfulSyncAt, setLastSuccessfulSyncAt] = useState(null);
   const [logoutConfirmation, setLogoutConfirmation] = useState(false);
   const holderIdRef = useRef(dependencies.holderId
@@ -57,25 +61,34 @@ export default function OfflineSyncProvider({ children, dependencies = defaultDe
   }, [dependencies, uid]);
 
   const syncNow = useCallback(async () => {
-    if (!uid || auth.state !== 'approved' || syncingRef.current) return { skipped: true };
+    if (!uid || auth.state !== 'approved') return { skipped: true };
+    if (syncingRef.current) {
+      rerunRequestedRef.current = true;
+      return { skipped: true };
+    }
     syncingRef.current = true;
     setSyncing(true);
     try {
-      const result = await dependencies.runPendingCustomerSync({
-        ownerUid: uid,
-        repository: dependencies,
-        api: dependencies.api,
-        upload: dependencies.uploadPreparedImage,
-        holderId: holderIdRef.current,
-        now: dependencies.now ?? Date.now,
-      });
-      await refreshRecords();
-      if (result.completed > 0) {
-        const value = typeof dependencies.now === 'function'
-          ? dependencies.now()
-          : Date.now();
-        setLastSuccessfulSyncAt(value);
-      }
+      let result;
+      do {
+        rerunRequestedRef.current = false;
+        result = await dependencies.runPendingCustomerSync({
+          ownerUid: uid,
+          repository: dependencies,
+          api: dependencies.api,
+          upload: dependencies.uploadPreparedImage,
+          notifyLegacy: dependencies.syncLegacyCustomer,
+          holderId: holderIdRef.current,
+          now: dependencies.now ?? Date.now,
+        });
+        await refreshRecords();
+        if (result.completed > 0) {
+          const value = typeof dependencies.now === 'function'
+            ? dependencies.now()
+            : Date.now();
+          setLastSuccessfulSyncAt(value);
+        }
+      } while (rerunRequestedRef.current);
       return result;
     } finally {
       syncingRef.current = false;
@@ -138,6 +151,10 @@ export default function OfflineSyncProvider({ children, dependencies = defaultDe
   );
   const discardLocalCustomer = useCallback(async (customerId) => {
     if (!uid) return;
+    const pending = await dependencies.getPendingCustomer(uid, customerId);
+    if (!canMutatePendingCustomer(pending?.record)) {
+      throw new Error('Local Customer recovery data cannot be discarded after synchronization starts');
+    }
     await dependencies.discardPendingCustomer(uid, customerId);
     await refreshRecords();
   }, [dependencies, refreshRecords, uid]);

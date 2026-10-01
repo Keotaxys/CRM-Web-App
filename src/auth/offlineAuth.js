@@ -41,6 +41,10 @@ export async function resolveAuthIdentity(currentUser, forceRefresh = false, dep
         verifiedOnlineAt: null,
       };
     }
+    await dependencies.cacheIdentity({
+      ...identity,
+      lastObservedAt: decision.observedAt,
+    });
     const cachedProfile = await dependencies.readCachedProfile(currentUser.uid).catch(() => null);
     const access = {
       role: identity.role,

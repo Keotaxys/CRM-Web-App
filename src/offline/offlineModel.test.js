@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   OFFLINE_AUTH_MAX_AGE_MS,
   OFFLINE_SYNC_STATUSES,
+  canMutatePendingCustomer,
   canonicalizeCustomerSyncPayload,
   createOfflineIdentity,
   createPendingCustomerRecord,
@@ -127,6 +128,15 @@ describe('offline identity decisions', () => {
 });
 
 describe('pending customer records', () => {
+  it('permits local edit/discard only before the first synchronization attempt', () => {
+    const draft = createPendingCustomerRecord(recordInput());
+
+    expect(canMutatePendingCustomer(draft)).toBe(true);
+    expect(canMutatePendingCustomer({ ...draft, attemptCount: 1 })).toBe(false);
+    expect(canMutatePendingCustomer({ ...draft, status: 'needs_review' })).toBe(false);
+    expect(canMutatePendingCustomer({ ...draft, checkpoint: 'server_prepared' })).toBe(false);
+  });
+
   it.each(['pending', 'syncing', 'partial', 'needs_review', 'failed', 'synced'])(
     'accepts the supported %s status',
     (status) => {
@@ -140,12 +150,7 @@ describe('pending customer records', () => {
   });
 
   it('edits only a local-saved record while preserving identity and resetting retry state', () => {
-    const original = createPendingCustomerRecord(recordInput({
-      status: 'failed',
-      attemptCount: 3,
-      lastErrorCode: 'unavailable',
-      lastAttemptAt: 1_800_000_001_000,
-    }));
+    const original = createPendingCustomerRecord(recordInput());
 
     const edited = withPendingCustomerEdit(original, {
       values: { name: 'Edited', phone: '02055551234' },
@@ -185,5 +190,16 @@ describe('pending customer records', () => {
       payloadDigest: record.payloadDigest,
       now: record.updatedAtLocal + 1,
     })).toThrow(/local_saved/i);
+  });
+
+  it('rejects edits after any synchronization attempt because prepare may have committed', () => {
+    const attempted = createPendingCustomerRecord(recordInput({ attemptCount: 1 }));
+
+    expect(() => withPendingCustomerEdit(attempted, {
+      values: attempted.values,
+      imageRefs: attempted.imageRefs,
+      payloadDigest: attempted.payloadDigest,
+      now: attempted.updatedAtLocal + 1,
+    })).toThrow(/synchronization attempt/i);
   });
 });

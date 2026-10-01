@@ -30,7 +30,12 @@ function dependencies(initialRecords = []) {
       subscriber = listener;
       return vi.fn();
     }),
-    getPendingCustomer: vi.fn(),
+    getPendingCustomer: vi.fn(async (uid, customerId) => {
+      const value = records.find((entry) => (
+        entry.ownerUid === uid && entry.customerId === customerId
+      ));
+      return value ? { record: value, images: {} } : null;
+    }),
     savePendingCustomer: vi.fn(async ({ record: value }) => {
       records = [...records.filter(({ customerId }) => customerId !== value.customerId), value];
       subscriber?.({ type: 'saved' });
@@ -48,6 +53,7 @@ function dependencies(initialRecords = []) {
     }),
     runPendingCustomerSync: vi.fn(async () => ({ completed: 0, failed: records.length })),
     uploadPreparedImage: vi.fn(),
+    syncLegacyCustomer: vi.fn(),
     api: {},
     now: () => now,
     holderId: 'tab-test',
@@ -62,6 +68,7 @@ function Probe() {
     <span data-testid="pending-count">{offline.counts.pending}</span>
     <span data-testid="online">{String(offline.online)}</span>
     <button type="button" onClick={offline.syncNow}>manual sync</button>
+    <button type="button" onClick={() => offline.discardLocalCustomer('customer-a').catch(() => {})}>discard local</button>
     <button type="button" onClick={() => offline.overrideSameBranchDuplicate('customer-a', 'existing-own')}>override duplicate</button>
     <button type="button" onClick={auth.logout}>guarded logout</button>
   </div>;
@@ -115,17 +122,37 @@ describe('offline Auth identity resolution', () => {
     const identity = createOfflineIdentity({
       uid: 'user-a', role: 'staff', branchId: '020', accountStatus: 'approved', verifiedAt: now - 100,
     });
+    const cacheIdentity = vi.fn(async () => undefined);
     const result = await resolveAuthIdentity({ uid: 'user-a' }, false, {
       readServerProfile: vi.fn(async () => { throw unavailable; }),
       readCachedProfile: vi.fn(async () => profile),
       readTokenClaims: vi.fn(async () => claims),
       readIdentity: vi.fn(async () => identity),
-      cacheIdentity: vi.fn(),
+      cacheIdentity,
       now: () => now,
     });
 
     expect(result).toMatchObject({ state: 'approved', source: 'offline_cache' });
     expect(result.claims).toEqual({ role: 'staff', branchId: '020', accountStatus: 'approved' });
+    expect(cacheIdentity).toHaveBeenCalledWith({
+      ...identity,
+      lastObservedAt: now,
+    });
+  });
+
+  it('fails closed when the monotonic offline observation cannot be persisted', async () => {
+    const unavailable = Object.assign(new Error('offline'), { code: 'unavailable' });
+    const identity = createOfflineIdentity({
+      uid: 'user-a', role: 'staff', branchId: '020', accountStatus: 'approved', verifiedAt: now - 100,
+    });
+    await expect(resolveAuthIdentity({ uid: 'user-a' }, false, {
+      readServerProfile: vi.fn(async () => { throw unavailable; }),
+      readCachedProfile: vi.fn(async () => profile),
+      readTokenClaims: vi.fn(async () => claims),
+      readIdentity: vi.fn(async () => identity),
+      cacheIdentity: vi.fn(async () => { throw new Error('IndexedDB unavailable'); }),
+      now: () => now,
+    })).rejects.toThrow('IndexedDB unavailable');
   });
 
   it.each([
@@ -147,6 +174,23 @@ describe('offline Auth identity resolution', () => {
 });
 
 describe('OfflineSyncProvider lifecycle', () => {
+  it('runs one follow-up pass when work is requested during an active sync', async () => {
+    const deps = dependencies([record()]);
+    let releaseFirst;
+    deps.runPendingCustomerSync
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        releaseFirst = () => resolve({ completed: 0, failed: 0 });
+      }))
+      .mockResolvedValue({ completed: 1, failed: 0 });
+    renderProvider({ deps });
+    await waitFor(() => expect(deps.runPendingCustomerSync).toHaveBeenCalledOnce());
+
+    fireEvent.click(screen.getByRole('button', { name: 'manual sync' }));
+    await act(async () => releaseFirst());
+
+    await waitFor(() => expect(deps.runPendingCustomerSync).toHaveBeenCalledTimes(2));
+  });
+
   it('shows only the current UID and triggers startup, online, visible and manual sync', async () => {
     const deps = dependencies([record('customer-a'), record('customer-b', 'user-b')]);
     const removeOnline = vi.spyOn(window, 'removeEventListener');
@@ -156,6 +200,8 @@ describe('OfflineSyncProvider lifecycle', () => {
     await waitFor(() => expect(screen.getByTestId('records')).toHaveTextContent('customer-a'));
     expect(screen.getByTestId('records')).not.toHaveTextContent('customer-b');
     await waitFor(() => expect(deps.runPendingCustomerSync).toHaveBeenCalledTimes(1));
+    expect(deps.runPendingCustomerSync.mock.calls[0][0].notifyLegacy)
+      .toBe(deps.syncLegacyCustomer);
 
     act(() => window.dispatchEvent(new Event('online')));
     await waitFor(() => expect(deps.runPendingCustomerSync).toHaveBeenCalledTimes(2));
@@ -176,6 +222,17 @@ describe('OfflineSyncProvider lifecycle', () => {
     await waitFor(() => expect(deps.runPendingCustomerSync).toHaveBeenCalled());
     expect(screen.getByTestId('records')).toHaveTextContent('customer-a');
     expect(screen.getByTestId('pending-count')).toHaveTextContent('1');
+  });
+
+  it('refuses to discard recovery data after synchronization has been attempted', async () => {
+    const deps = dependencies([{ ...record(), attemptCount: 1 }]);
+    renderProvider({ deps });
+    await waitFor(() => expect(screen.getByTestId('records')).toHaveTextContent('customer-a'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'discard local' }));
+
+    await waitFor(() => expect(deps.getPendingCustomer).toHaveBeenCalledWith('user-a', 'customer-a'));
+    expect(deps.discardPendingCustomer).not.toHaveBeenCalled();
   });
 
   it('allows only an exact same-branch duplicate override and immediately retries sync', async () => {

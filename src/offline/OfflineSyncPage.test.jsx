@@ -40,6 +40,7 @@ const record = (overrides = {}) => ({
   values: { name: 'Local Customer' },
   status: 'pending',
   checkpoint: 'local_saved',
+  attemptCount: 0,
   lastErrorCode: null,
   ...overrides,
 });
@@ -88,6 +89,14 @@ describe('OfflineSyncPage', () => {
     expect(screen.getByText('ລໍການກວດສອບຈາກ Admin')).toBeInTheDocument();
     expect(screen.queryByText('Do not render me')).not.toBeInTheDocument();
     expect(screen.queryByText('foreign-local')).not.toBeInTheDocument();
+  });
+
+  it('does not offer local discard after synchronization has been attempted', () => {
+    mocks.records = [record({ attemptCount: 1, lastErrorCode: 'unavailable' })];
+    render(<MemoryRouter><OfflineSyncPage /></MemoryRouter>);
+
+    expect(screen.queryByRole('button', { name: 'ລຶບຂໍ້ມູນໃນອຸປະກອນ' }))
+      .not.toBeInTheDocument();
   });
 
   it('requires an Admin reason before approving a cross-branch review', async () => {

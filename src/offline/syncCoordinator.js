@@ -6,6 +6,7 @@ const CHECKPOINTS = [
   'place_photo_verified',
   'finalized',
   'read_back_verified',
+  'legacy_notified',
   'local_cleanup_complete',
 ];
 const CHECKPOINT_INDEX = new Map(CHECKPOINTS.map((checkpoint, index) => [checkpoint, index]));
@@ -91,6 +92,7 @@ export async function syncPendingCustomer({
   repository,
   api,
   upload,
+  notifyLegacy = async () => undefined,
   now = Date.now,
 }) {
   const stored = await repository.getPendingCustomer(ownerUid, customerId);
@@ -160,6 +162,16 @@ export async function syncPendingCustomer({
       }, now);
       record = await transition(repository, ownerUid, customerId, {
         status: 'synced', checkpoint: 'read_back_verified', lastErrorCode: null,
+      }, now);
+    }
+    if (!atLeast(record, 'legacy_notified')) {
+      try {
+        await notifyLegacy(customerId, 'created');
+      } catch {
+        // Legacy notification is best-effort and cannot invalidate verified Customer data.
+      }
+      record = await transition(repository, ownerUid, customerId, {
+        status: 'synced', checkpoint: 'legacy_notified', lastErrorCode: null,
       }, now);
     }
     if (!atLeast(record, 'local_cleanup_complete')) {
