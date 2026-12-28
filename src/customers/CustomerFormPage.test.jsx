@@ -53,6 +53,7 @@ vi.mock('../services/customersService', () => ({
   getCustomer: serviceMocks.getCustomer,
   reserveCustomerId: serviceMocks.reserveCustomerId,
   reserveCustomerSyncOperationId: serviceMocks.reserveCustomerSyncOperationId,
+  subscribeCustomerCategories: vi.fn(),
   offlineCustomerValues: (values, identity) => ({
     ...values,
     branchId: identity.claims.role === 'admin' ? values.branchId : identity.claims.branchId,
@@ -115,7 +116,7 @@ describe('CustomerFormPage create flow', () => {
   it('persists a stable local record before attempting sync and never creates Firestore directly', async () => {
     const user = userEvent.setup();
     serviceMocks.values = {
-      name: 'Offline Customer', phone: '02055551234', status: 'ໃໝ່', priority: 'ທົ່ວໄປ',
+      name: 'Offline Customer', phone: '02055551234', status: 'ໃໝ່', priority: 'ທົ່ວໄປ', category: 'Market',
     };
     renderPage();
 
@@ -128,7 +129,7 @@ describe('CustomerFormPage create flow', () => {
         customerId: 'c1',
         ownerUid: 'u1',
         checkpoint: 'local_saved',
-        values: { branchId: '010' },
+        values: { branchId: '010', category: 'Market' },
       },
     });
     expect(offlineMocks.saveLocalCustomer.mock.invocationCallOrder[0])
