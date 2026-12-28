@@ -106,6 +106,24 @@ async function preparedState({ images = {}, objects = {}, dataOverrides = {} } =
   return { state, data };
 }
 
+test('prepares one branch category with the customer and reuses it on retry', async () => {
+  const { state, data } = await preparedState({ dataOverrides: { values: { category: '  Market/1   North  ' } } });
+  assert.equal(state.documents.get('customers/customer-a').category, 'Market/1 North');
+  assert.deepEqual(state.documents.get('customerCategories/020/names/c-market%2F1 north'), { name: 'Market/1 North' });
+  const count = state.writes.length;
+  await prepareCustomerSyncOperation(state.services, staffA, data);
+  assert.equal(state.writes.length, count);
+});
+
+test('rejects multiple, oversized and malformed category values before saving', async () => {
+  for (const category of [['one', 'two'], 4, 'a'.repeat(81), 'one\ntwo']) {
+    const state = fakeCustomerSyncFirestore({ 'users/staff-a': profile(staffA) });
+    await assert.rejects(prepareCustomerSyncOperation(state.services, staffA, makeData({ values: { category } })),
+      { code: 'invalid-argument' });
+    assert.equal(state.writes.length, 0);
+  }
+});
+
 test('first prepare creates one Customer operation and phone-key entry; exact retry is stable', async () => {
   const state = fakeCustomerSyncFirestore({ 'users/staff-a': profile(staffA) });
   const data = makeData();
