@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -31,6 +32,33 @@ vi.mock('../offline/useOfflineSync', () => ({ useOfflineSync: () => offlineMocks
 import CustomersPage from './CustomersPage';
 
 describe('CustomersPage feedback', () => {
+  it('combines category, unassigned, search and priority for local and synced records', async () => {
+    const user = userEvent.setup();
+    const records = [
+      { id: 'one', name: 'First', priority: 'VIP', category: 'Market' },
+      { id: 'two', name: 'Second' },
+    ];
+    serviceMocks.subscribeCustomers.mockImplementationOnce((_, next) => { next(records); return vi.fn(); });
+    const pending = { customerId: 'pending', values: { name: 'Third', category: 'market' } };
+    offlineMocks.records = [pending];
+    offlineMocks.getLocalCustomer.mockResolvedValue({ record: pending });
+    render(<MemoryRouter><CustomersPage/></MemoryRouter>);
+    await screen.findByTestId('customer-pending');
+    const choose = async (name) => {
+      await user.click(screen.getByRole('combobox', { name: 'ກັ່ນຕອງຕາມໝວດໝູ່' }));
+      await user.click(screen.getByRole('option', { name }));
+    };
+    await choose('ຍັງບໍ່ຈັດໝວດໝູ່');
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.getByTestId('customer-two')).toBeVisible();
+    await choose('Market');
+    expect(screen.getAllByRole('article')).toHaveLength(2);
+    await user.type(screen.getByRole('textbox', { name: 'ຄົ້ນຫາລູກຄ້າ' }), 'market');
+    await user.click(screen.getByRole('button', { name: 'VIP' }));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.getByTestId('customer-one')).toBeVisible();
+    offlineMocks.records = [];
+  });
   it('announces a customer subscription failure with the Orange error presentation', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     serviceMocks.subscribeCustomers.mockImplementationOnce((_, __, onError) => {
