@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   httpsCallable: vi.fn(),
   serverTimestamp: vi.fn(),
   updateDoc: vi.fn(),
+  writeBatch: vi.fn(),
 }));
 
 vi.mock('firebase/firestore', () => ({
@@ -17,6 +18,7 @@ vi.mock('firebase/firestore', () => ({
   query: vi.fn(),
   serverTimestamp: mocks.serverTimestamp,
   updateDoc: mocks.updateDoc,
+  writeBatch: mocks.writeBatch,
   where: vi.fn(),
 }));
 
@@ -63,6 +65,22 @@ describe('customersService create lifecycle', () => {
   it('reserves a stable customer id without writing a Firestore document', () => {
     expect(reserveCustomerId()).toBe('reserved-customer');
     expect(mocks.collection).toHaveBeenCalledWith({}, 'customers');
+  });
+
+  it('keeps category in pending creates and saves a new name atomically with an edit', async () => {
+    const input = { branchId: '019', category: '  Market/1  ' };
+    expect(offlineCustomerValues(input, identity)).toMatchObject({ category: 'Market/1', branchId: '010' });
+    const batch = { set: vi.fn(), update: vi.fn(), commit: vi.fn() };
+    mocks.writeBatch.mockReturnValue(batch);
+    await customersService.updateCustomer('c1', input, identity);
+    expect(batch.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }),
+      expect.objectContaining({ category: 'Market/1', updatedBy: 'u1' }));
+    expect(mocks.doc).toHaveBeenCalledWith({}, 'customerCategories/010/names/c-market%2F1');
+    expect(batch.set).toHaveBeenCalledWith(expect.anything(), { name: 'Market/1' });
+    expect(batch.commit).toHaveBeenCalledOnce();
+    await customersService.updateCustomer('c1', { category: null }, identity);
+    expect(mocks.updateDoc).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ category: null }));
+    expect(batch.set).toHaveBeenCalledTimes(1);
   });
 
   it('does not expose a direct Firestore Customer-create bypass', () => {
