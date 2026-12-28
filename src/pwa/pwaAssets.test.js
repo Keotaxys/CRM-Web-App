@@ -44,6 +44,19 @@ describe('installed CRM web app contract', () => {
     });
   });
 
+  it.each([
+    ['/__/auth/handler?authType=signInViaPopup&providerId=google.com', false],
+    ['/__/auth/handler?state=callback', false],
+    ['/__/auth/iframe?appName=%5BDEFAULT%5D', false],
+    ['/__/firebase/init.json', false],
+    ['/login', true],
+    ['/customers?view=offline', true],
+  ])('uses the offline CRM page for %s only when appropriate', (path, expected) => {
+    // Workbox tests navigation rules against the pathname plus query string.
+    const { navigateFallbackDenylist = [] } = pwaOptions.workbox;
+    expect(!navigateFallbackDenylist.some((rule) => rule.test(path))).toBe(expected);
+  });
+
   it('registers the offline app shell exactly once during startup', async () => {
     const render = vi.fn();
     const registerOfflineAppShell = vi.fn();
