@@ -37,7 +37,61 @@ describe('ManagedImage', () => {
     expect(storageMocks.getBlob).not.toHaveBeenCalled();
   });
 
-  it('loads only nearby cards and reuses a card photo in the detail view', async () => {
+  it('requests a private thumbnail for a nearby card but reads the original on detail', async () => {
+    const access = session();
+    access.user.getIdToken = vi.fn().mockResolvedValue('test-user');
+    const small = new Blob(['tiny'], { type: 'image/webp' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, blob: async () => small }));
+    const customer = { id: 'c1', name: 'Test', imageStoragePath: 'customers/c1/customer-photo', updatedAt: 1 };
+    const card = <AuthContext.Provider value={access}><MemoryRouter>
+      <CustomerCard customer={customer}/>
+    </MemoryRouter></AuthContext.Provider>;
+    storageMocks.getBlob.mockResolvedValue(new Blob(['original']));
+    const { rerender } = render(card);
+    await screen.findByAltText('Test');
+    expect(fetch).toHaveBeenCalledWith('/api/customer-thumbnail', expect.objectContaining({
+      method: 'POST', redirect: 'error', cache: 'no-store',
+      headers: { Authorization: 'Bearer test-user', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'c1', legacy: false }),
+    }));
+    expect(URL.createObjectURL).toHaveBeenCalledWith(small);
+    expect(storageMocks.getBlob).not.toHaveBeenCalled();
+    rerender(photo(access));
+    await screen.findByAltText('Photo');
+    expect(storageMocks.getBlob).toHaveBeenCalledTimes(1);
+    rerender(card);
+    await screen.findByAltText('Test');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send legacy URLs or display them when thumbnail access is denied', async () => {
+    const access = session();
+    access.user.getIdToken = async () => 'test-user';
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403 }));
+    render(<AuthContext.Provider value={access}>
+      <ManagedImage thumbnailId="c1" legacyUrl="https://legacy.example/photo?token=private" alt="Legacy"/>
+    </AuthContext.Provider>);
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    expect(fetch.mock.calls[0][1].body).toBe(JSON.stringify({ id: 'c1', legacy: true }));
+    expect(screen.queryByAltText('Legacy')).toBeNull();
+    expect(storageMocks.getBlob).not.toHaveBeenCalled();
+  });
+
+  it('falls back to authenticated storage if the thumbnail service is unavailable', async () => {
+    const access = session();
+    access.user.getIdToken = async () => 'test-user';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    storageMocks.getBlob.mockResolvedValue(new Blob(['original']));
+    render(<AuthContext.Provider value={access}>
+      <ManagedImage thumbnailId="c1" storagePath="customers/c1/customer-photo" alt="Offline"/>
+    </AuthContext.Provider>);
+    await screen.findByAltText('Offline');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(storageMocks.getBlob).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads only nearby cards and reuses the original when the thumbnail service is disabled', async () => {
     const access = session();
     const watched = new Map();
     vi.stubGlobal('IntersectionObserver', class {
