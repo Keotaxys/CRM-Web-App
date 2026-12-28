@@ -1,4 +1,5 @@
 import { branchIdFromLegacy, branchName } from '../branches/branches';
+import { normalizeCategory } from '../../functions/src/customerCategory';
 import {
   CUSTOMER_STATUSES,
   PRIORITIES,
@@ -18,6 +19,7 @@ const editableFields = new Set([
   'imageStoragePath',
   'placeImageStoragePath',
   'birthDate',
+  'category',
 ]);
 
 export function normalizeCustomer(customer) {
@@ -25,6 +27,7 @@ export function normalizeCustomer(customer) {
 
   return {
     ...customer,
+    category: typeof customer.category === 'string' ? customer.category.trim() || null : null,
     birthDate: customer.birthDate ?? null,
     branchId: customer.branchId || branchIdFromLegacy(customer.branch),
     recordState: customer.recordState || RECORD_STATES.ACTIVE,
@@ -49,6 +52,7 @@ export function customerCreatePayload(values, actor, timestamp) {
     address: values.address?.trim() ?? '',
     status,
     priority,
+    category: normalizeCategory(values.category),
     branchId: actor.branchId,
     branch: branchName(actor.branchId),
     note: values.note?.trim() ?? '',
@@ -79,7 +83,7 @@ export function customerUpdatePayload(values, actor, timestamp) {
 
   for (const [key, value] of Object.entries(values)) {
     if (editableFields.has(key)) {
-      payload[key] = value;
+      payload[key] = key === 'category' ? normalizeCategory(value) : value;
     }
   }
 
