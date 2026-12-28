@@ -8,6 +8,8 @@ export const pwaOptions = {
   manifest: false,
   workbox: {
     navigateFallback: '/index.html',
+    // Firebase must serve its own OAuth popup and iframe, including on repeat visits.
+    navigateFallbackDenylist: [/^\/__(?:\/|\?|$)/],
     globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
     runtimeCaching: [],
   },
