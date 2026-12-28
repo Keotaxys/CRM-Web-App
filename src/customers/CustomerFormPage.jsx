@@ -18,6 +18,7 @@ import {
   offlineCustomerValues,
   reserveCustomerId,
   reserveCustomerSyncOperationId,
+  subscribeCustomerCategories,
   updateCustomer,
 } from '../services/customersService';
 import { prepareImage, uploadPreparedImage } from '../services/imageService';
@@ -159,6 +160,7 @@ export default function CustomerFormPage() {
   const {
     editLocalCustomer,
     getLocalCustomer,
+    records,
     saveLocalCustomer,
     syncNow,
   } = useOfflineSync();
@@ -276,6 +278,7 @@ export default function CustomerFormPage() {
       stage = 'customer-save';
       const statusChanged = initial.status !== values.status;
       const editableValues = { ...values };
+      if ((initial.category ?? null) === (values.category ?? null)) delete editableValues.category;
 
       if (statusChanged) delete editableValues.status;
 
@@ -323,6 +326,9 @@ export default function CustomerFormPage() {
             key={id || 'new'}
             initial={initial}
             initialFiles={initialFiles}
+            branchId={identity.claims.branchId}
+            records={records}
+            subscribeCategories={subscribeCustomerCategories}
             onSubmit={submit}
             busy={busy}
             admin={identity.claims.role === 'admin'}

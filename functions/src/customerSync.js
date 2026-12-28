@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 
 import { profileMatchesActor } from './authz.js';
+import { categoryPath } from './customerCategory.js';
 import {
   CustomerSyncError,
   customerCreateFields,
@@ -196,6 +197,9 @@ function writePrepared({
     refs.customerRef,
     customerCreateFields(validated, actor, FieldValue),
   );
+  if (refs.categoryRef) {
+    transaction.set(refs.categoryRef, { name: validated.values.category });
+  }
   transaction.set(refs.operationRef, operationWrite);
   transaction.set(refs.phoneRef, {
     schemaVersion: 1,
@@ -263,6 +267,9 @@ function refsFor(db, validated) {
     operationRef,
     phoneRef,
     customerRef,
+    categoryRef: validated.values.category
+      ? db.doc(categoryPath(validated.branchId, validated.values.category))
+      : null,
     profileRef: db.doc(`users/${validated.ownerUid}`),
   };
 }

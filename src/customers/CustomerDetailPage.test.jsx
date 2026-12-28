@@ -28,7 +28,7 @@ describe('CustomerDetailPage transfer', () => {
     offlineMocks.getLocalCustomer.mockResolvedValueOnce({
       record: {
         customerId: 'local-1', status: 'pending', checkpoint: 'local_saved',
-        values: { name: 'Offline Customer', phone: '0207777', status: 'ໃໝ່', priority: 'ທົ່ວໄປ', branchId: '010' },
+        values: { name: 'Offline Customer', phone: '0207777', status: 'ໃໝ່', priority: 'ທົ່ວໄປ', branchId: '010', category: 'Market' },
       },
       images: {},
     });
@@ -36,6 +36,7 @@ describe('CustomerDetailPage transfer', () => {
 
     expect(await screen.findByText('ລໍຖ້າ Sync')).toBeInTheDocument();
     expect(screen.getByText('Offline Customer')).toBeInTheDocument();
+    expect(screen.getByText('Market')).toBeVisible();
     expect(serviceMocks.getCustomer).not.toHaveBeenCalledWith('local-1');
     expect(screen.queryByRole('button', { name: 'ເກັບເຂົ້າຄັງ' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'ຍ້າຍໄປຖັງຂີ້ເຫຍື້ອ' })).not.toBeInTheDocument();
@@ -47,6 +48,7 @@ describe('CustomerDetailPage transfer', () => {
     render(<MemoryRouter initialEntries={['/customers/c1']}><Routes><Route path="/customers/:id" element={<CustomerDetailPage />} /></Routes></MemoryRouter>);
 
     await screen.findByText('ຮູບລູກຄ້າ');
+    expect(screen.getByText('ຍັງບໍ່ຈັດໝວດໝູ່')).toBeVisible();
     expect(screen.getByRole('link', { name: 'ໂທຫາລູກຄ້າ' })).toHaveAttribute('href', 'tel:02055551234');
     expect(screen.getByRole('link', { name: 'ຕິດຕໍ່ຜ່ານ WhatsApp' })).toHaveAttribute('href', 'https://wa.me/8562055551234');
     await user.click(screen.getByRole('combobox', { name: 'Transfer branch' }));

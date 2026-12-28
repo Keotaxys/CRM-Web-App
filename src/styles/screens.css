@@ -475,6 +475,45 @@
 
 /* Filter area */
 
+.customer-category__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.customer-category > .helper-text {
+  margin-top: 9px;
+}
+
+#customer-category, #category-filter {
+  padding-right: 36px;
+  text-overflow: ellipsis;
+  background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 6l5 5 5-5' fill='none' stroke='%235f6b69' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 14px center / 16px;
+}
+
+#customer-category-listbox .ui-select__option,
+#category-filter-listbox .ui-select__option {
+  overflow-wrap: anywhere;
+}
+
+.customer-category-tag {
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px 0 0;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: var(--teal-50);
+  color: var(--teal-700);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+@media (max-width: 480px) {
+  .customer-category__row { grid-template-columns: minmax(0, 1fr); }
+  .customer-category__row .ui-button { justify-self: start; }
+}
+
 .filter-panel {
   display: flex;
   flex-direction: column;

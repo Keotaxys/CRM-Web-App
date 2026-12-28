@@ -1,4 +1,5 @@
-﻿import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
+﻿import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { categoryPath, normalizeCategory } from '../../functions/src/customerCategory';
 import { httpsCallable } from 'firebase/functions';
 import { db } from '../firebase/config';
 import { functions } from '../firebase/config';
@@ -17,7 +18,9 @@ function actorFromIdentity(identity) {
 export function offlineCustomerValues(values, identity) {
   const actor = actorFromIdentity(identity);
   const branchId = actor.role === 'admin' ? values.branchId : actor.branchId;
+  const category = normalizeCategory(values.category);
   return {
+    ...(category && { category }),
     name: values.name ?? '',
     phone: values.phone ?? '',
     address: values.address ?? '',
@@ -61,8 +64,22 @@ export function reserveCustomerId() {
   return doc(collection(db, 'customers')).id;
 }
 
+export function subscribeCustomerCategories(branchId, onData, onError) {
+  return onSnapshot(collection(db, 'customerCategories', branchId, 'names'), (snapshot) => {
+    onData(snapshot.docs.map((item) => item.data().name));
+  }, onError);
+}
+
 export function updateCustomer(id, values, identity) {
-  return updateDoc(doc(db, 'customers', id), customerUpdatePayload(values, actorFromIdentity(identity), serverTimestamp()));
+  const actor = actorFromIdentity(identity);
+  const payload = customerUpdatePayload(values, actor, serverTimestamp());
+  const customer = doc(db, 'customers', id);
+  if (!payload.category) return updateDoc(customer, payload);
+  const branchId = actor.role === 'admin' ? values.branchId : actor.branchId;
+  const batch = writeBatch(db);
+  batch.update(customer, payload);
+  batch.set(doc(db, categoryPath(branchId, payload.category)), { name: payload.category });
+  return batch.commit();
 }
 
 export function archiveCustomer(id) {
