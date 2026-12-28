@@ -11,6 +11,74 @@ vi.mock('../shared/dateTime', async (importOriginal) => ({
 
 const screensCss = readFileSync('src/styles/screens.css', 'utf8');
 
+describe('customer category', () => {
+  const initial = { name: 'Test', phone: '02055551234' };
+  const save = () => screen.getByRole('button', { name: 'ບັນທຶກ' });
+  const picker = () => screen.getByRole('combobox', { name: 'ໝວດໝູ່ລູກຄ້າ' });
+
+  it('starts empty and supports a single choice from the three defaults', async () => {
+    const user = userEvent.setup();
+    const submit = vi.fn();
+    render(<CustomerForm initial={initial} onSubmit={submit}/>);
+    await user.click(save());
+    expect(submit.mock.calls[0][0].category ?? null).toBeNull();
+    await user.click(picker());
+    for (const name of ['ຕະຫຼາດຫຼັກ 3', 'ຕະຫຼາດຫຼັກ 2', 'ນັກຮຽນ ມ.ປາຍ']) {
+      expect(screen.getByRole('option', { name })).toBeInTheDocument();
+    }
+    await user.click(screen.getByRole('option', { name: 'ຕະຫຼາດຫຼັກ 3' }));
+    await user.click(save());
+    expect(submit.mock.calls[1][0].category).toBe('ຕະຫຼາດຫຼັກ 3');
+  });
+
+  it('lets staff add a name inline, prevents blanks, and matches existing names', async () => {
+    const user = userEvent.setup();
+    const submit = vi.fn();
+    const subscribe = vi.fn((_, next) => { next(['Market North']); return vi.fn(); });
+    render(<CustomerForm initial={initial} onSubmit={submit} branchId="020" subscribeCategories={subscribe}/>);
+    await user.click(screen.getByRole('button', { name: 'ເພີ່ມໝວດໝູ່' }));
+    const input = screen.getByRole('textbox', { name: 'ຊື່ໝວດໝູ່ໃໝ່' });
+    await user.type(input, '   ');
+    await user.click(save());
+    expect(submit).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    await user.type(input, 'market   north ');
+    await user.click(save());
+    expect(submit.mock.calls[0][0].category).toBe('Market North');
+    await user.clear(input);
+    await user.type(input, '  School   Club  ');
+    await user.click(save());
+    expect(submit.mock.calls[1][0].category).toBe('School Club');
+  });
+
+  it('can clear an existing category without changing the note', async () => {
+    const user = userEvent.setup();
+    const submit = vi.fn();
+    render(<CustomerForm initial={{ ...initial, id: 'c1', category: 'A', note: 'keep' }} onSubmit={submit}/>);
+    expect(picker()).toHaveValue('A');
+    await user.click(picker());
+    await user.click(screen.getByRole('option', { name: 'ຍັງບໍ່ຈັດໝວດໝູ່' }));
+    await user.click(save());
+    expect(submit.mock.calls[0][0]).toMatchObject({ category: null, note: 'keep' });
+  });
+
+  it('switches catalogs with the admin target branch and includes only its pending names', async () => {
+    const user = userEvent.setup();
+    const subscribe = (id, next) => { next(['branch-' + id]); return vi.fn(); };
+    const pending = ['010','020'].map((id) => ({ values: { branchId: id, category: 'pending-' + id } }));
+    render(<CustomerForm initial={initial} admin onSubmit={vi.fn()} subscribeCategories={subscribe} records={pending}/>);
+    await user.click(picker());
+    await user.click(screen.getByRole('option', { name: 'branch-010' }));
+    await user.click(screen.getByRole('combobox', { name: 'ສາຂາ' }));
+    await user.click(screen.getByRole('option', { name: /020/ }));
+    expect(picker()).toHaveValue('ຍັງບໍ່ຈັດໝວດໝູ່');
+    await user.click(picker());
+    expect(screen.queryByRole('option', { name: /010/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'branch-020' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'pending-020' })).toBeInTheDocument();
+  });
+});
+
 describe('CustomerForm image and branch policy', () => {
   it('disables the submit action while a save is in progress', () => {
     render(<CustomerForm onSubmit={vi.fn()} busy />);
