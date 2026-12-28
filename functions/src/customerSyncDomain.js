@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { branchLabel } from './validators.js';
+import { normalizeCategory } from './customerCategory.js';
 
 const CALLABLE_ERROR_CODES = new Set([
   'already-exists',
@@ -35,6 +36,7 @@ const ALLOWED_VALUE_FIELDS = new Set([
   'gps',
   'location',
   'birthDate',
+  'category',
 ]);
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
 const OPERATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -267,7 +269,14 @@ function validateActor(actor) {
 }
 
 function normalizedCustomerValues(values, branchId, phone) {
+  let category;
+  try {
+    category = normalizeCategory(values.category);
+  } catch {
+    invalid('Customer category is invalid');
+  }
   return {
+    ...(category && { category }),
     name: requiredTrimmedString(values.name, 'Customer name', 200),
     phone: phone.displayPhone,
     address: optionalTrimmedString(values.address, 'Customer address', 1000),
@@ -338,6 +347,7 @@ export function customerCreateFields(validated, actor, FieldValue) {
     status: values.status,
     priority: values.priority,
     branchId: validated.branchId,
+    ...(values.category && { category: values.category }),
     branch: branchLabel(validated.branchId),
     note: values.note,
     gps: values.gps,
