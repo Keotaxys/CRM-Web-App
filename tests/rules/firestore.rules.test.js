@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
+import { categoryPath } from '../../functions/src/customerCategory.js';
 import {
   collection,
   deleteDoc,
@@ -12,6 +13,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
   where,
 } from 'firebase/firestore';
 
@@ -38,6 +40,55 @@ beforeEach(async () => { await env.clearFirestore(); await env.withSecurityRules
   await setDoc(doc(context.firestore(), 'customerSyncOperations/op-a'), { customerId: 'a', ownerUid: 'staff-a', status: 'prepared' });
 }); });
 afterAll(async () => env?.cleanup());
+
+describe('customer categories', () => {
+  it('saves a Lao category and the edited customer together and rolls back failed edits', async () => {
+    const db = actor('staff-a', 'staff', '010');
+    const save = (id, category) => {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'customers', id), { category, updatedAt: serverTimestamp(), updatedBy: 'staff-a' });
+      batch.set(doc(db, categoryPath('010', category)), { name: category });
+      return batch.commit();
+    };
+    const name = 'ຕະຫຼາດຫຼັກ 3';
+    await assertSucceeds(save('a', name));
+    expect((await getDoc(doc(db, 'customers/a'))).data().category).toBe(name);
+    expect((await getDoc(doc(db, categoryPath('010', name)))).data()).toEqual({ name });
+    const other = 'ຕະຫຼາດຫຼັກ 4';
+    await assertFails(save('b', other));
+    expect((await getDoc(doc(db, categoryPath('010', other)))).exists()).toBe(false);
+  });
+
+  it('allows single optional categories only on editable customers in scope', async () => {
+    const db = actor('staff-a', 'staff', '010');
+    const save = (category, id = 'a') => updateDoc(doc(db, 'customers', id), {
+      category, updatedBy: 'staff-a', updatedAt: serverTimestamp(),
+    });
+    await assertSucceeds(save('ຕະຫຼາດຫຼັກ 3'));
+    await assertSucceeds(save(null));
+    for (const value of [['one', 'two'], 42, ' ', 'two  spaces', 'x'.repeat(81), 'a\nb']) {
+      await assertFails(save(value));
+    }
+    await assertFails(save('A', 'b'));
+  });
+
+  it('lets staff share names with their own branch and keeps the catalog separate', async () => {
+    const staff = actor('staff-a', 'staff', '010');
+    const path = 'customerCategories/010/names';
+    const ref = doc(staff, path, 'c-market%2F1');
+    await assertSucceeds(setDoc(ref, { name: 'Market/1' }));
+    await assertSucceeds(setDoc(ref, { name: 'Market/1' }));
+    await assertSucceeds(getDocs(collection(actor('manager-a', 'branch_manager', '010'), path)));
+    await assertSucceeds(getDocs(collection(actor('admin', 'admin', null), path)));
+    await assertFails(setDoc(ref, { name: 'Different' }));
+    await assertFails(setDoc(doc(staff, path, 'c-a'), { name: 'A', phone: 'private' }));
+    await assertFails(deleteDoc(ref));
+    for (const denied of [actor('staff-b', 'staff', '019'), actor('pending', 'staff', '010', 'pending'), env.unauthenticatedContext().firestore()]) {
+      await assertFails(getDocs(collection(denied, path)));
+      await assertFails(setDoc(doc(denied, path, 'c-test'), { name: 'Test' }));
+    }
+  });
+});
 
 describe('Firestore gift inventory actor matrix', () => {
   const giftDocuments = {
