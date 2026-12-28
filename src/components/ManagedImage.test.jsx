@@ -1,5 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { AuthContext } from '../context/AuthContextObject';
+import CustomerCard from './CustomerCard';
 
 const storageMocks = vi.hoisted(() => ({ getBlob: vi.fn(), ref: vi.fn((_storage, path) => ({ path })) }));
 vi.mock('firebase/storage', () => storageMocks);
@@ -7,7 +10,21 @@ vi.mock('../firebase/config', () => ({ storage: {} }));
 
 import ManagedImage from './ManagedImage';
 
+const session = () => ({
+  state: 'approved', user: { uid: 'test' }, claims: { role: 'staff', branchId: '020' },
+});
+const photo = (access, revision = 1, path = 'customers/c1/customer-photo') => (
+  <AuthContext.Provider value={access}>
+    <ManagedImage storagePath={path} updatedAt={{ seconds: revision, nanoseconds: 0 }} alt="Photo"/>
+  </AuthContext.Provider>
+);
+
 describe('ManagedImage', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   beforeEach(() => {
     storageMocks.getBlob.mockReset();
     URL.createObjectURL = vi.fn(() => 'blob:authenticated-image');
@@ -18,6 +35,108 @@ describe('ManagedImage', () => {
     render(<ManagedImage legacyUrl="https://legacy.example/photo.jpg" alt="Legacy"/>);
     expect(screen.getByAltText('Legacy')).toHaveAttribute('src', 'https://legacy.example/photo.jpg');
     expect(storageMocks.getBlob).not.toHaveBeenCalled();
+  });
+
+  it('loads only nearby cards and reuses a card photo in the detail view', async () => {
+    const access = session();
+    const watched = new Map();
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback) { this.callback = callback; }
+      observe(target) { watched.set(target, this.callback); }
+      unobserve(target) { watched.delete(target); }
+      disconnect() { for (const [el, fn] of watched) if (fn === this.callback) watched.delete(el); }
+    });
+    const cards = Array.from({ length: 69 }, (_, i) => ({
+      id: 'c' + i, name: 'Test ' + i, priority: 'ທົ່ວໄປ', status: 'ໃໝ່',
+      imageStoragePath: 'customers/c' + i + '/customer-photo',
+      updatedAt: { seconds: 1, nanoseconds: 0 },
+    }));
+    storageMocks.getBlob.mockResolvedValue(new Blob(['content']));
+    const { rerender } = render(<AuthContext.Provider value={access}><MemoryRouter>
+      {cards.map((customer) => <CustomerCard key={customer.id} customer={customer}/>)}
+    </MemoryRouter></AuthContext.Provider>);
+    const before = storageMocks.getBlob.mock.calls.length;
+    act(() => {
+      for (const [target, show] of [...watched].slice(0, 6)) show([{ target, isIntersecting: true }]);
+    });
+    await waitFor(() => expect(storageMocks.getBlob.mock.calls.length).toBeGreaterThanOrEqual(6));
+    expect({ before, nearby: storageMocks.getBlob.mock.calls.length }).toEqual({ before: 0, nearby: 6 });
+    await screen.findByAltText('Test 1');
+    rerender(photo(access));
+    await screen.findByAltText('Photo');
+    expect(storageMocks.getBlob).toHaveBeenCalledTimes(6);
+    expect(watched.size).toBe(0);
+  });
+
+  it('shares pending reads and keeps each mounted blob URL independent', async () => {
+    const access = session();
+    storageMocks.getBlob.mockResolvedValue(new Blob(['photo']));
+    URL.createObjectURL.mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second');
+    const { unmount } = render(<>{photo(access)}{photo(access)}</>);
+    await waitFor(() => expect(screen.getAllByAltText('Photo')).toHaveLength(2));
+    expect(storageMocks.getBlob).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:first');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:second');
+  });
+
+  it('does not reuse a photo after edits, login changes or expiry', async () => {
+    const first = session();
+    const second = session();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    storageMocks.getBlob.mockResolvedValue(new Blob(['photo']));
+    const { rerender } = render(photo(first));
+    await screen.findByAltText('Photo');
+    for (const [access, revision, now] of [[first, 2, 1100], [second, 2, 1200], [second, 2, 125000]]) {
+      rerender(null);
+      clock.mockReturnValue(now);
+      rerender(photo(access, revision));
+      await screen.findByAltText('Photo');
+    }
+    expect(storageMocks.getBlob).toHaveBeenCalledTimes(4);
+  });
+
+  it('evicts the oldest photos when the memory or count limit is reached', async () => {
+    const { rerender } = render(null);
+    for (const [count, size] of [[5, 5_000_000], [25, 1024]]) {
+      const access = session();
+      storageMocks.getBlob.mockReset().mockResolvedValue({ size });
+      const show = async (id) => {
+        rerender(photo(access, 1, 'customers/' + id + '/customer-photo'));
+        await screen.findByAltText('Photo');
+      };
+      for (let i = 0; i < count; i++) await show(i);
+      await show(count - 2);
+      expect(storageMocks.getBlob).toHaveBeenCalledTimes(count);
+      await show(0);
+      expect(storageMocks.getBlob).toHaveBeenCalledTimes(count + 1);
+      rerender(null);
+    }
+  });
+
+  it('never displays a late response in the next account or reuses it after a change', async () => {
+    const access = session();
+    let finish;
+    storageMocks.getBlob.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValue(new Blob(['current']));
+    const { rerender } = render(photo(access));
+    rerender(photo({ ...session(), user: { uid: 'another' } }));
+    await screen.findByAltText('Photo');
+    await act(async () => finish(new Blob(['old'])));
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(storageMocks.getBlob).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a failed read instead of caching the error', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const access = session();
+    storageMocks.getBlob.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue(new Blob(['ok']));
+    const { rerender } = render(photo(access));
+    await waitFor(() => expect(console.error).toHaveBeenCalled());
+    rerender(null);
+    rerender(photo(access));
+    await screen.findByAltText('Photo');
+    expect(storageMocks.getBlob).toHaveBeenCalledTimes(2);
   });
 
   it('fetches managed paths through the authenticated Storage SDK', async () => {
