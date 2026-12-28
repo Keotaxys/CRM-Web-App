@@ -31,6 +31,7 @@ export default function CustomerCard({ customer, onStatusChange }) {
       {customer.priority !== 'ທົ່ວໄປ' && <span className={`priority priority-${customer.priority === 'VIP' ? 'vip' : 'urgent'}`}>{customer.priority}</span>}
     </Link>
     <div className="p-4"><Link to={`/customers/${customer.id}`}><h2 className="font-extrabold truncate">{customer.name}</h2><p className="muted text-xs mt-1 truncate">{customer.phone}</p></Link>
+      {customer.category && <p className="customer-category-tag truncate" title={customer.category}>{customer.category}</p>}
       {customer.localPending
         ? <span className="offline-status-badge">{offlineStatusLabel(customer.syncStatus)}</span>
         : <CustomSelect id={`customer-${customer.id}-status`} ariaLabel={`ປ່ຽນສະຖານະຂອງ ${customer.name}`} value={customer.status} onChange={(nextValue) => onStatusChange(customer.id, nextValue)} options={statusOptions} compact />}
