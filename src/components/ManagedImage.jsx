@@ -10,8 +10,31 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_ENTRIES = 24;
 const MAX_AGE = 60_000;
 
-function readPhoto(session, path, version) {
-  const download = () => getBlob(ref(storage, path));
+async function downloadPhoto(session, storagePath, thumbnailId) {
+  if (thumbnailId) {
+    const token = await session.user.getIdToken();
+    const response = await fetch('/api/customer-thumbnail', {
+      method: 'POST', cache: 'no-store', redirect: 'error', mode: 'same-origin',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: thumbnailId, legacy: !storagePath }),
+      signal: AbortSignal.timeout(10000),
+    }).catch(() => null);
+    if (response?.status === 401 || response?.status === 403) {
+      throw Object.assign(new Error('Thumbnail access denied'), { code: 'storage/unauthorized' });
+    }
+    if (response?.ok) {
+      const blob = await response.blob();
+      if (blob.type === 'image/webp' && blob.size) return blob;
+    }
+    // Keep older and offline deployments usable when the resize service is unavailable.
+    if (!storagePath) throw new Error('Legacy thumbnail unavailable');
+  }
+  return getBlob(ref(storage, storagePath));
+}
+
+function readPhoto(session, storagePath, version, thumbnailId) {
+  const path = thumbnailId ? 'thumbnail:' + thumbnailId + ':' + (storagePath || 'legacy') : storagePath;
+  const download = () => downloadPhoto(session, storagePath, thumbnailId);
   if (session?.state !== 'approved' || !session.user?.uid || !version) return download();
 
   if (!photosBySession.has(session)) photosBySession.set(session, new Map());
@@ -64,12 +87,12 @@ function managedSlot(storagePath) {
   return 'unknown';
 }
 
-function AuthenticatedStorageImage({ storagePath, version, session, legacyUrl, alt, className, fallback }) {
+function AuthenticatedStorageImage({ storagePath, version, session, legacyUrl, alt, className, fallback, thumbnailId }) {
   const [source, setSource] = useState('');
   useEffect(() => {
     let objectUrl = '';
     let active = true;
-    readPhoto(session, storagePath, version).then((blob) => {
+    readPhoto(session, storagePath, version, thumbnailId).then((blob) => {
       if (!active) return;
       objectUrl = URL.createObjectURL(blob);
       setSource(objectUrl);
@@ -80,23 +103,28 @@ function AuthenticatedStorageImage({ storagePath, version, session, legacyUrl, a
         hasLegacyFallback: Boolean(legacyUrl),
         slot: managedSlot(storagePath),
       }));
-      if (active) setSource(legacyUrl || '');
+      const denied = thumbnailId && /^(storage\/unauth|auth\/)/.test(reason?.code);
+      if (active) setSource(denied ? '' : legacyUrl || '');
     });
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [legacyUrl, storagePath, version, session]);
+  }, [legacyUrl, storagePath, version, session, thumbnailId]);
 
   return source ? <img src={source} alt={alt} className={className} decoding="async"/> : fallback;
 }
 
-export default function ManagedImage({ storagePath, updatedAt, legacyUrl, alt, className, fallback = null }) {
+export default function ManagedImage({ storagePath, updatedAt, legacyUrl, alt, className, fallback = null, thumbnailId }) {
   const session = useContext(AuthContext);
-  if (!storagePath) return legacyUrl ? <img src={legacyUrl} alt={alt} className={className} decoding="async"/> : fallback;
+  const preview = session?.state === 'approved' && typeof session.user?.getIdToken === 'function'
+    && typeof AbortSignal.timeout === 'function' && thumbnailId
+    && (storagePath ? storagePath === 'customers/' + thumbnailId + '/customer-photo' : legacyUrl)
+    ? thumbnailId : undefined;
+  if (!storagePath && !preview) return legacyUrl ? <img src={legacyUrl} alt={alt} className={className} decoding="async"/> : fallback;
   const version = updatedAt?.seconds != null
     ? `${updatedAt.seconds}:${updatedAt.nanoseconds}`
     : String(updatedAt ?? '');
-  const key = JSON.stringify([session?.user?.uid, session?.claims?.role, session?.claims?.branchId, storagePath, version]);
-  return <AuthenticatedStorageImage key={key} storagePath={storagePath} version={version} session={session} legacyUrl={legacyUrl} alt={alt} className={className} fallback={fallback}/>;
+  const key = JSON.stringify([session?.user?.uid, session?.claims?.role, session?.claims?.branchId, storagePath, version, preview]);
+  return <AuthenticatedStorageImage key={key} thumbnailId={preview} storagePath={storagePath} version={version} session={session} legacyUrl={legacyUrl} alt={alt} className={className} fallback={fallback}/>;
 }
